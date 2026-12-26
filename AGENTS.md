@@ -20,6 +20,7 @@ Guidance for AI coding agents working on `electron-preferences`.
 index.js                  # Main-process ElectronPreferences class & ipcMain handlers (CommonJS)
 preload.js                # Context-isolated preload script exposing window.api (CommonJS)
 webpack.config.js         # Bundles src/app/index.jsx -> build/app.js and copies assets/ -> build/
+vitest.config.mjs         # Vitest config (React JSX plugin + virtual CSS/SCSS stub)
 assets/
   index.html              # Renderer HTML shell (#window mount point)
   svg/*.svg               # Bundled sidebar section icons (referenced by filename without .svg)
@@ -34,6 +35,14 @@ src/app/
     main/                 # Scrollable active section panel
       components/group/   # Group container & fieldMap dispatching field.type -> component
         components/fields/# Field components (see Field System below)
+test/
+  setup.js                # Global Vitest setup (@testing-library/jest-dom + RTL cleanup)
+  helpers/electronMock.js # Reusable Electron mock injected into CJS require.cache
+  utils/                  # Pure utility unit tests
+  main/                   # Main-process ElectronPreferences & IPC tests (real temp fs)
+  preload/                # Preload contextBridge & deserialization tests
+  components/             # Core UI & all 13 field component tests (jsdom + RTL)
+  app/                    # Renderer App smoke test (src/app/index.jsx)
 example/                  # Demo Electron app (main.js, preferences.js, preload.js, renderer.js)
 misc/
   build-icon-list.js      # Helper script to generate README icon table (requires handlebars & glob)
@@ -48,9 +57,10 @@ misc/
 | `npm run lint` | Run `eslint . --fix --ext .js,.jsx,.ts,.tsx` (**mutates files in place**). |
 | `npm run example` | Launch the demo Electron app (`cd example && electron main.js`). Requires `build/`. |
 | `npm run build:example` | Run `npm run build` followed by `npm run example`. |
-| `npm test` | Currently a stub that exits `1` (no test suite yet). |
+| `npm test` | Run the Vitest unit and component test suite once (`vitest run`). |
+| `npm run test:watch` | Run Vitest in interactive watch mode. |
 
-> **Runtime note**: `.nvmrc` currently specifies Node `16`, while modern environments run newer Node versions (e.g. Node 22). Verify compatibility when installing or upgrading dependencies.
+> **Runtime & install note**: `.nvmrc` currently specifies Node `16`, while modern environments run newer Node versions (e.g. Node 22). Until legacy dependencies are cleaned up (#222), `npm install` requires `--legacy-peer-deps` due to `cache-loader@4.1.0` declaring a `webpack@^4` peer dependency alongside `webpack@5`.
 
 ## Architecture & IPC Contract
 
@@ -83,6 +93,20 @@ To add a new field type:
 2. Register it in `fieldMap` in `src/app/components/main/components/group/index.jsx`.
 3. Import its `style.scss` in `scss/style.scss` (component SCSS is not auto-imported by JS).
 4. Add usage to `example/preferences.js` and document its properties in `README.md`.
+5. Add unit/component tests under `test/components/fields/<type>.test.jsx`.
+
+## Testing
+
+The test suite uses **Vitest** + **React Testing Library** + **jsdom** (`vitest.config.mjs`, `test/setup.js`):
+
+- **Environments**: Tests default to `node` (main process, preload, utilities). Renderer and component tests opt into `jsdom` via `// @vitest-environment jsdom` at the top of the file.
+- **Mocking Electron (CommonJS)**: Because `index.js` and `preload.js` load Electron via CommonJS `require('electron')`, main/preload tests use `createElectronMock()` and `installElectronMock()` from `test/helpers/electronMock.js` (which injects the mock into `require.cache`) and call `electronMock.reset()` between tests to prevent `ipcMain` listener leaks.
+- **Disk persistence**: `test/main/index.test.js` uses real temporary directories (`os.tmpdir()`) rather than mocking `fs`, exercising `load-json-file` and `write-json-file` for real. Because `save()` does not return a Promise (#216), persistence assertions wait with `vi.waitFor(...)` and temp dirs are removed in `afterAll`.
+- **Styles in tests**: `vitest.config.mjs` intercepts `.scss`/`.sass`/`.css` imports with a virtual empty module so `src/app/index.jsx` can be tested without invoking legacy `sass@1.55`.
+- **`ReactModal` components**: Tests for `ListField` and `SecretField` mount into a dedicated `div` passed to `ReactModal.setAppElement(appRoot)` (passing `document.body` causes ReactModal to set `aria-hidden="true"` on its own portal).
+- **Known bugs tracked with `it.fails`**: Confirmed bugs with open GitHub issues are encoded as `it.fails('... (GH #N)', ...)` tests. When fixing one of those issues, remove `.fails` from the corresponding test so it actively guards the fix.
+- **Linting tests**: Check test files with `npx eslint --ext .js,.jsx,.mjs test/ vitest.config.mjs` without mutating untouched source files.
+- **Electron E2E**: Full Playwright + Electron E2E tests are not yet set up and are tracked as a follow-up in #230.
 
 ## Code Style & Tooling Conventions
 
@@ -101,12 +125,15 @@ Keep these in mind when upgrading dependencies, refactoring, or writing tests:
 1. **Global `ipcMain` listener leaks**: `new ElectronPreferences(...)` registers listeners directly on `ipcMain` without removing them on teardown. Unit tests instantiating `ElectronPreferences` multiple times must mock or clean up `ipcMain` listeners between tests.
 2. **Unawaited async writes**: `save()` invokes `writeJsonFile(...)` without returning or awaiting the Promise. Tests checking disk persistence need to account for async writes (or `save()` should return the Promise).
 3. **Renderer state sync**: `src/app/index.jsx` mutates `preferences` in place in `onFieldChange`, uses deprecated `ReactDOM.render` (React 18), and does not subscribe to `api.onPreferencesUpdated` to refresh an already-open preferences window when preferences change from the main process.
-4. **Known bugs in field/UI components**:
-   - `fields/accelerator/index.jsx`: `modifierKeyCodes` is an Array but calls `.has(event.which)` (throws if `allowOnlyModifier` is enabled).
-   - `sidebar/index.jsx`: `onTablistKeyDown` is passed unbound (`onKeyDown={ this.onTablistKeyDown }`), making `this` undefined during keyboard navigation; `<HideableComponent>` in `sidebar/index.jsx` and `main/index.jsx` is missing a `key` prop on the outer element.
-   - `fields/button/index.jsx`: compares `this.hideLabel === 'true'` (string) instead of boolean `true`.
-   - `fields/secret/index.jsx`: binds modal input to `this.value` (no getter exists; state is `this.state.updatedSecret`), misspells `this.modalCloseTimeoutMs` (getter is `modalCloseTimeoutMS`), and uses global `api` without `/* global api */`.
-   - `fields/list/index.jsx`: sets `selected` on `<option>` instead of controlling `<select value={...}>`, and never calls `ReactModal.setAppElement(...)`.
+4. **Known bugs in main process & field/UI components** (covered by `it.fails` tests where applicable):
+   - `index.js`: `value()` with no arguments returns `undefined` instead of a deep clone of all preferences (#226); `getBrowserWindowOptions()` overwrites `webPreferences.devTools` with `undefined` when `debug` is falsy (#227); `save()` does not return the `writeJsonFile` Promise (#216).
+   - `fields/accelerator/index.jsx`: `modifierKeyCodes` is an Array but calls `.has(event.which)` (throws if `allowOnlyModifier` is enabled, #218).
+   - `sidebar/index.jsx`: `onTablistKeyDown` is passed unbound (`onKeyDown={ this.onTablistKeyDown }`), making `this` undefined during keyboard navigation (#196); `<HideableComponent>` in `sidebar/index.jsx` and `main/index.jsx` is missing a `key` prop on the outer element (#221).
+   - `fields/button/index.jsx`: compares `this.hideLabel === 'true'` (string) instead of boolean `true` (#219).
+   - `fields/secret/index.jsx`: binds modal input to `this.value` (no getter exists; state is `this.state.updatedSecret`), misspells `this.modalCloseTimeoutMs` (getter is `modalCloseTimeoutMS`), and uses global `api` without `/* global api */` (#220).
+   - `fields/list/index.jsx`: sets `selected` on `<option>` instead of controlling `<select value={...}>`, and never calls `ReactModal.setAppElement(...)` (#221).
+   - `fields/slider/index.jsx`: treats `value={0}` as falsy (`this.props.value || this.min`) and truncates fractional `step` values via `Number.parseInt` (#228).
+   - Multiple field components (`ListField`, `DirectoryField`, `FileField`, `ColorField`, `CheckboxField`, `RadioField`) declare `PropTypes` for `value` that mismatch supported runtime types (#229).
 5. **Stale/redundant dependencies**: `package.json` includes unused `babel-core` v6 alongside `@babel/core` v7, `cache-loader` (deprecated in Webpack 5), `electron` v23, `eslint` v8 / `xo` v0.52, and `react-color` (unmaintained with React 18 peer warnings).
 6. **Duplicate IPC channels**: `index.js` defines both `restoreDefaults` and `resetToDefaults` with identical behavior.
 7. **Security sensitivity**: `preload.js` uses `eval` for `serialize-javascript` deserialization, `fields/message/index.jsx` uses `dangerouslySetInnerHTML`, and `index.js` interpolates `config.css` / `section` into `executeJavaScript`. Be cautious not to weaken `contextIsolation` or expand untrusted input surfaces.
