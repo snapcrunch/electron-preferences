@@ -61,7 +61,7 @@ misc/
 | `npm test` | Run the Vitest unit and component test suite once (`vitest run`). |
 | `npm run test:watch` | Run Vitest in interactive watch mode. |
 
-> **Runtime & install note**: `.nvmrc` currently specifies Node `16`, while modern environments run newer Node versions (e.g. Node 22). Until legacy dependencies are cleaned up (#222), `npm install` requires `--legacy-peer-deps` due to `cache-loader@4.1.0` declaring a `webpack@^4` peer dependency alongside `webpack@5`.
+> **Runtime note**: `.nvmrc` specifies Node `22` LTS (matching CI).
 
 ## Architecture & IPC Contract
 
@@ -103,11 +103,11 @@ The test suite uses **Vitest** + **React Testing Library** + **jsdom** (`vitest.
 - **Environments**: Tests default to `node` (main process, preload, utilities). Renderer and component tests opt into `jsdom` via `// @vitest-environment jsdom` at the top of the file.
 - **Mocking Electron (CommonJS)**: Because `index.js` and `preload.js` load Electron via CommonJS `require('electron')`, main/preload tests use `createElectronMock()` and `installElectronMock()` from `test/helpers/electronMock.js` (which injects the mock into `require.cache`) and call `electronMock.reset()` between tests to prevent `ipcMain` listener leaks.
 - **Disk persistence**: `test/main/index.test.js` uses real temporary directories (`os.tmpdir()`) rather than mocking `fs`, exercising `load-json-file` and `write-json-file` for real. Because `save()` does not return a Promise (#216), persistence assertions wait with `vi.waitFor(...)` and temp dirs are removed in `afterAll`.
-- **Styles in tests**: `vitest.config.mjs` intercepts `.scss`/`.sass`/`.css` imports with a virtual empty module so `src/app/index.jsx` can be tested without invoking legacy `sass@1.55`.
+- **Styles in tests**: `vitest.config.mjs` intercepts `.scss`/`.sass`/`.css` imports with a virtual empty module so `src/app/index.jsx` can be tested without compiling SCSS in Vitest.
 - **`ReactModal` components**: Tests for `ListField` and `SecretField` mount into a dedicated `div` passed to `ReactModal.setAppElement(appRoot)` (passing `document.body` causes ReactModal to set `aria-hidden="true"` on its own portal).
 - **Known bugs tracked with `it.fails`**: Confirmed bugs with open GitHub issues are encoded as `it.fails('... (GH #N)', ...)` tests. When fixing one of those issues, remove `.fails` from the corresponding test so it actively guards the fix.
 - **Linting tests**: Check test files with `npx eslint --ext .js,.jsx,.mjs test/ vitest.config.mjs` without mutating untouched source files.
-- **CI (`.github/workflows/ci.yml`)**: Runs on `ubuntu-latest` (Node 22) for pushes and PRs targeting `development` or `main`. Installs with `ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci --legacy-peer-deps` (until #222 removes `cache-loader`), then runs `npm test`, `npm run build`, and the test ESLint check.
+- **CI (`.github/workflows/ci.yml`)**: Runs on `ubuntu-latest` (Node 22) for pushes and PRs targeting `development` or `main`. Installs with `ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci`, then runs `npm test`, `npm run build`, and the test ESLint check.
 - **Electron E2E**: Full Playwright + Electron E2E tests are not yet set up and are tracked as a follow-up in #230.
 
 ## Code Style & Tooling Conventions
@@ -136,6 +136,6 @@ Keep these in mind when upgrading dependencies, refactoring, or writing tests:
    - `fields/list/index.jsx`: sets `selected` on `<option>` instead of controlling `<select value={...}>`, and never calls `ReactModal.setAppElement(...)` (#221).
    - `fields/slider/index.jsx`: treats `value={0}` as falsy (`this.props.value || this.min`) and truncates fractional `step` values via `Number.parseInt` (#228).
    - Multiple field components (`ListField`, `DirectoryField`, `FileField`, `ColorField`, `CheckboxField`, `RadioField`) declare `PropTypes` for `value` that mismatch supported runtime types (#229).
-5. **Stale/redundant dependencies**: `package.json` includes unused `babel-core` v6 alongside `@babel/core` v7, `cache-loader` (deprecated in Webpack 5), `electron` v23, `eslint` v8 / `xo` v0.52, and `react-color` (unmaintained with React 18 peer warnings).
+5. **Remaining stale dependencies (#222)**: `load-json-file` / `write-json-file` (ESM-only in newer majors while `index.js` is CommonJS), `eslint` v8 / `xo` v0.52 (#225), and `react-color` (unmaintained with React 18 peer warnings).
 6. **Duplicate IPC channels**: `index.js` defines both `restoreDefaults` and `resetToDefaults` with identical behavior.
 7. **Security sensitivity**: `preload.js` uses `eval` for `serialize-javascript` deserialization, `fields/message/index.jsx` uses `dangerouslySetInnerHTML`, and `index.js` interpolates `config.css` / `section` into `executeJavaScript`. Be cautious not to weaken `contextIsolation` or expand untrusted input surfaces.
