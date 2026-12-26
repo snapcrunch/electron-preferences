@@ -69,39 +69,36 @@ describe('AcceleratorField', () => {
     expect(onChange).toHaveBeenLastCalledWith('');
   });
 
-  it.fails(
-    'allows a single modifier key when allowOnlyModifier is enabled (GH #218)',
-    () => {
-      const onChange = vi.fn();
-      const errors = [];
-      const onWindowError = (event) => {
-        event.preventDefault();
-        errors.push(event.error);
-      };
+  it('allows a single modifier key when allowOnlyModifier is enabled (GH #218)', () => {
+    const onChange = vi.fn();
+    const errors = [];
+    const onWindowError = (event) => {
+      event.preventDefault();
+      errors.push(event.error);
+    };
 
-      window.addEventListener('error', onWindowError);
-      try {
-        render(
-          <AcceleratorField
-            field={{
-              label: 'Shortcut',
-              key: 'shortcut',
-              type: 'accelerator',
-              allowOnlyModifier: true,
-            }}
-            value=""
-            onChange={onChange}
-          />
-        );
+    window.addEventListener('error', onWindowError);
+    try {
+      render(
+        <AcceleratorField
+          field={{
+            label: 'Shortcut',
+            key: 'shortcut',
+            type: 'accelerator',
+            allowOnlyModifier: true,
+          }}
+          value=""
+          onChange={onChange}
+        />
+      );
 
-        const input = screen.getByLabelText('Shortcut');
-        fireEvent.keyDown(input, { keyCode: 17, which: 17, ctrlKey: true });
+      const input = screen.getByLabelText('Shortcut');
+      fireEvent.keyDown(input, { keyCode: 17, which: 17, ctrlKey: true });
 
-        expect(errors).toEqual([]);
-        expect(onChange).toHaveBeenCalledWith('Control');
-      } finally {
-        window.removeEventListener('error', onWindowError);
-      }
+      expect(errors).toEqual([]);
+      expect(onChange).toHaveBeenCalledWith('Control');
+    } finally {
+      window.removeEventListener('error', onWindowError);
     }
-  );
+  });
 });
