@@ -1,109 +1,107 @@
 // @vitest-environment jsdom
-/* global window */
 import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import AcceleratorField from '../../../src/app/components/main/components/group/components/fields/accelerator/index.jsx';
 
 describe('AcceleratorField', () => {
+  it('captures modifier + key combinations and emits accelerator string', () => {
+    const onChange = vi.fn();
+    const field = {
+      label: 'Shortcut',
+      key: 'shortcut',
+      type: 'accelerator',
+      help: 'Press a shortcut',
+    };
 
-	it('captures modifier + key combinations and emits accelerator string', () => {
+    render(<AcceleratorField field={field} value="" onChange={onChange} />);
 
-		const onChange = vi.fn();
-		const field = {
-			label: 'Shortcut',
-			key: 'shortcut',
-			type: 'accelerator',
-			help: 'Press a shortcut',
-		};
+    const input = screen.getByLabelText('Shortcut');
+    expect(screen.getByText('Press a shortcut')).toBeInTheDocument();
 
-		render(<AcceleratorField field={field} value='' onChange={onChange} />);
+    fireEvent.keyDown(input, {
+      keyCode: 75,
+      which: 75,
+      ctrlKey: true,
+      shiftKey: true,
+    });
+    expect(onChange).toHaveBeenCalledWith('Control+Shift+K');
 
-		const input = screen.getByLabelText('Shortcut');
-		expect(screen.getByText('Press a shortcut')).toBeInTheDocument();
+    fireEvent.keyUp(input);
+  });
 
-		fireEvent.keyDown(input, { keyCode: 75, which: 75, ctrlKey: true, shiftKey: true });
-		expect(onChange).toHaveBeenCalledWith('Control+Shift+K');
+  it('requires a modifier when modifierRequired is true', () => {
+    const onChange = vi.fn();
+    const field = {
+      label: 'Shortcut',
+      key: 'shortcut',
+      type: 'accelerator',
+      modifierRequired: true,
+    };
 
-		fireEvent.keyUp(input);
+    render(
+      <AcceleratorField field={field} value="Control+A" onChange={onChange} />
+    );
 
-	});
+    const input = screen.getByLabelText('Shortcut');
+    fireEvent.keyDown(input, { keyCode: 65, which: 65 });
+    expect(onChange).not.toHaveBeenCalled();
 
-	it('requires a modifier when modifierRequired is true', () => {
+    fireEvent.keyDown(input, { keyCode: 65, which: 65, ctrlKey: true });
+    expect(onChange).toHaveBeenCalledWith('Control+A');
+  });
 
-		const onChange = vi.fn();
-		const field = {
-			label: 'Shortcut',
-			key: 'shortcut',
-			type: 'accelerator',
-			modifierRequired: true,
-		};
+  it('clears the accelerator on Backspace or Delete without modifiers', () => {
+    const onChange = vi.fn();
+    render(
+      <AcceleratorField
+        field={{ label: 'Shortcut', key: 'shortcut', type: 'accelerator' }}
+        value="Control+A"
+        onChange={onChange}
+      />
+    );
 
-		render(<AcceleratorField field={field} value='Control+A' onChange={onChange} />);
+    const input = screen.getByLabelText('Shortcut');
+    fireEvent.keyDown(input, { keyCode: 8, which: 8 });
+    expect(onChange).toHaveBeenLastCalledWith('');
 
-		const input = screen.getByLabelText('Shortcut');
-		fireEvent.keyDown(input, { keyCode: 65, which: 65 });
-		expect(onChange).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { keyCode: 46, which: 46 });
+    expect(onChange).toHaveBeenLastCalledWith('');
+  });
 
-		fireEvent.keyDown(input, { keyCode: 65, which: 65, ctrlKey: true });
-		expect(onChange).toHaveBeenCalledWith('Control+A');
+  it.fails(
+    'allows a single modifier key when allowOnlyModifier is enabled (GH #218)',
+    () => {
+      const onChange = vi.fn();
+      const errors = [];
+      const onWindowError = (event) => {
+        event.preventDefault();
+        errors.push(event.error);
+      };
 
-	});
+      window.addEventListener('error', onWindowError);
+      try {
+        render(
+          <AcceleratorField
+            field={{
+              label: 'Shortcut',
+              key: 'shortcut',
+              type: 'accelerator',
+              allowOnlyModifier: true,
+            }}
+            value=""
+            onChange={onChange}
+          />
+        );
 
-	it('clears the accelerator on Backspace or Delete without modifiers', () => {
+        const input = screen.getByLabelText('Shortcut');
+        fireEvent.keyDown(input, { keyCode: 17, which: 17, ctrlKey: true });
 
-		const onChange = vi.fn();
-		render(
-			<AcceleratorField
-				field={{ label: 'Shortcut', key: 'shortcut', type: 'accelerator' }}
-				value='Control+A'
-				onChange={onChange}
-			/>,
-		);
-
-		const input = screen.getByLabelText('Shortcut');
-		fireEvent.keyDown(input, { keyCode: 8, which: 8 });
-		expect(onChange).toHaveBeenLastCalledWith('');
-
-		fireEvent.keyDown(input, { keyCode: 46, which: 46 });
-		expect(onChange).toHaveBeenLastCalledWith('');
-
-	});
-
-	it.fails('allows a single modifier key when allowOnlyModifier is enabled (GH #218)', () => {
-
-		const onChange = vi.fn();
-		const errors = [];
-		const onWindowError = event => {
-
-			event.preventDefault();
-			errors.push(event.error);
-
-		};
-
-		window.addEventListener('error', onWindowError);
-		try {
-
-			render(
-				<AcceleratorField
-					field={{ label: 'Shortcut', key: 'shortcut', type: 'accelerator', allowOnlyModifier: true }}
-					value=''
-					onChange={onChange}
-				/>,
-			);
-
-			const input = screen.getByLabelText('Shortcut');
-			fireEvent.keyDown(input, { keyCode: 17, which: 17, ctrlKey: true });
-
-			expect(errors).toEqual([]);
-			expect(onChange).toHaveBeenCalledWith('Control');
-
-		} finally {
-
-			window.removeEventListener('error', onWindowError);
-
-		}
-
-	});
-
+        expect(errors).toEqual([]);
+        expect(onChange).toHaveBeenCalledWith('Control');
+      } finally {
+        window.removeEventListener('error', onWindowError);
+      }
+    }
+  );
 });

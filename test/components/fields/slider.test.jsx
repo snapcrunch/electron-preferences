@@ -5,77 +5,91 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import SliderField from '../../../src/app/components/main/components/group/components/fields/slider/index.jsx';
 
 describe('SliderField', () => {
+  it('renders range input with min/max/step/value and emits parsed integer on change', () => {
+    const onChange = vi.fn();
+    const field = {
+      label: 'Volume',
+      key: 'volume',
+      type: 'slider',
+      min: 0,
+      max: 100,
+      step: 5,
+      help: 'Adjust volume',
+    };
 
-	it('renders range input with min/max/step/value and emits parsed integer on change', () => {
+    render(<SliderField field={field} value={25} onChange={onChange} />);
 
-		const onChange = vi.fn();
-		const field = {
-			label: 'Volume',
-			key: 'volume',
-			type: 'slider',
-			min: 0,
-			max: 100,
-			step: 5,
-			help: 'Adjust volume',
-		};
+    const slider = screen.getByLabelText('Volume');
+    expect(slider).toHaveAttribute('type', 'range');
+    expect(slider).toHaveAttribute('min', '0');
+    expect(slider).toHaveAttribute('max', '100');
+    expect(slider).toHaveAttribute('step', '5');
+    expect(slider).toHaveValue('25');
+    expect(screen.getByText('25')).toBeInTheDocument();
+    expect(screen.getByText('Adjust volume')).toBeInTheDocument();
 
-		render(<SliderField field={field} value={25} onChange={onChange} />);
+    fireEvent.change(slider, { target: { value: '60' } });
+    expect(onChange).toHaveBeenCalledWith(60);
+  });
 
-		const slider = screen.getByLabelText('Volume');
-		expect(slider).toHaveAttribute('type', 'range');
-		expect(slider).toHaveAttribute('min', '0');
-		expect(slider).toHaveAttribute('max', '100');
-		expect(slider).toHaveAttribute('step', '5');
-		expect(slider).toHaveValue('25');
-		expect(screen.getByText('25')).toBeInTheDocument();
-		expect(screen.getByText('Adjust volume')).toBeInTheDocument();
+  it('falls back to min when value is undefined', () => {
+    render(
+      <SliderField
+        field={{
+          label: 'Level',
+          key: 'level',
+          type: 'slider',
+          min: 10,
+          max: 50,
+        }}
+        onChange={vi.fn()}
+      />
+    );
 
-		fireEvent.change(slider, { target: { value: '60' } });
-		expect(onChange).toHaveBeenCalledWith(60);
+    expect(screen.getByLabelText('Level')).toHaveValue('10');
+  });
 
-	});
+  it.fails('preserves value 0 when min is non-zero (GH #228)', () => {
+    render(
+      <SliderField
+        field={{
+          label: 'Offset',
+          key: 'offset',
+          type: 'slider',
+          min: -50,
+          max: 50,
+        }}
+        value={0}
+        onChange={vi.fn()}
+      />
+    );
 
-	it('falls back to min when value is undefined', () => {
+    expect(screen.getByLabelText('Offset')).toHaveValue('0');
+  });
 
-		render(
-			<SliderField
-				field={{ label: 'Level', key: 'level', type: 'slider', min: 10, max: 50 }}
-				onChange={vi.fn()}
-			/>,
-		);
+  it.fails(
+    'preserves fractional values when step is a decimal (GH #228)',
+    () => {
+      const onChange = vi.fn();
+      render(
+        <SliderField
+          field={{
+            label: 'Opacity',
+            key: 'opacity',
+            type: 'slider',
+            min: 0,
+            max: 1,
+            step: 0.5,
+          }}
+          value={0}
+          onChange={onChange}
+        />
+      );
 
-		expect(screen.getByLabelText('Level')).toHaveValue('10');
-
-	});
-
-	it.fails('preserves value 0 when min is non-zero (GH #228)', () => {
-
-		render(
-			<SliderField
-				field={{ label: 'Offset', key: 'offset', type: 'slider', min: -50, max: 50 }}
-				value={0}
-				onChange={vi.fn()}
-			/>,
-		);
-
-		expect(screen.getByLabelText('Offset')).toHaveValue('0');
-
-	});
-
-	it.fails('preserves fractional values when step is a decimal (GH #228)', () => {
-
-		const onChange = vi.fn();
-		render(
-			<SliderField
-				field={{ label: 'Opacity', key: 'opacity', type: 'slider', min: 0, max: 1, step: 0.5 }}
-				value={0}
-				onChange={onChange}
-			/>,
-		);
-
-		fireEvent.change(screen.getByLabelText('Opacity'), { target: { value: '0.5' } });
-		expect(onChange).toHaveBeenCalledWith(0.5);
-
-	});
-
+      fireEvent.change(screen.getByLabelText('Opacity'), {
+        target: { value: '0.5' },
+      });
+      expect(onChange).toHaveBeenCalledWith(0.5);
+    }
+  );
 });

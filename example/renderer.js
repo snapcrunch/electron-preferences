@@ -1,4 +1,3 @@
-/* global api, document */
 'use strict';
 
 const bt = document.querySelectorAll('.bt')[0];
@@ -10,43 +9,31 @@ const prefsElement = document.querySelectorAll('.preferences')[0];
 prefsElement.innerHTML = JSON.stringify(api.getPreferences(), null, 4);
 
 bt.addEventListener('click', () => {
-
-	api.showPreferences();
-
+  api.showPreferences();
 });
 
 bt2.addEventListener('click', () => {
-
-	api.closePreferences();
-
+  api.closePreferences();
 });
 
 bt3.addEventListener('click', () => {
-				
-	api.resetToDefaults();
-
+  api.resetToDefaults();
 });
 
 bt4.addEventListener('click', () => {
-				
-	api.showPreferences("notes");
-
+  api.showPreferences('notes');
 });
 
 bt5.addEventListener('click', () => {
-  
   const preferences = api.getPreferences();
-  
-  const encrypted = preferences.account.password;
-	const decrypted = api.decrypt(encrypted);
-  
-  alert(`Encrypted password: ${encrypted}\nDecrypted password: ${decrypted}`);
 
+  const encrypted = preferences.account.password;
+  const decrypted = api.decrypt(encrypted);
+
+  alert(`Encrypted password: ${encrypted}\nDecrypted password: ${decrypted}`);
 });
 
-api.onPreferencesChanged(preferences => {
-
-	console.log('Preferences were updated', preferences);
-	prefsElement.innerHTML = JSON.stringify(preferences, null, 4);
-
+api.onPreferencesChanged((preferences) => {
+  console.log('Preferences were updated', preferences);
+  prefsElement.innerHTML = JSON.stringify(preferences, null, 4);
 });
