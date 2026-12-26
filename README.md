@@ -33,7 +33,7 @@ This package provides [Electron](https://electronjs.org/) developers with a simp
 - Color Picker and Accelerator input for keyboard shortcuts
 - Easily read / write values via the built-in API
 - Components are written in React, adding new inputs is straightforward
-- Uses write-json-file under the hood
+- Persists preferences atomically as formatted JSON using Node's native `fs` module
 - Customize styles using CSS
 - Customize the layout of the preference manager using JSON
 - Ability to conditionally show/hide different preferences

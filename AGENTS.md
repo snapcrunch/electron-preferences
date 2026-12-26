@@ -69,7 +69,8 @@ misc/
 
 - `new ElectronPreferences(options)`:
   - Required option: `options.config.dataStore` (legacy top-level `options.dataStore` and `options.css` still work with deprecation warnings).
-  - Loads existing JSON synchronously via `loadJsonFile.sync` and merges `options.defaults` per top-level section key.
+  - Loads existing JSON synchronously via native `fs.readFileSync` (stripping any UTF-8 BOM) and merges `options.defaults` per top-level section key.
+  - Persists preferences asynchronously via `save()` using a serialized atomic write queue (`fs.promises.mkdir` + temp file + `fs.promises.rename`), returning a Promise.
   - Invokes optional `options.onLoad(preferences)` before initial `save()`, and `options.afterLoad(this)` after registering IPC listeners.
   - Public methods/properties: `show(section?)`, `close()`, `value(key?, value?)`, `save()`, `broadcast()`, `resetToDefaults()`, `decrypt(encryptedBase64)`, `getBrowserWindowOptions()`, plus getters `dataStore`, `browserWindowOverrides`, `config`, `defaults`, `preferences`.
   - Events emitted: `'save'` (frozen deep clone of preferences) and `'click'` (button field `key`).
@@ -102,7 +103,7 @@ The test suite uses **Vitest** + **React Testing Library** + **jsdom** (`vitest.
 
 - **Environments**: Tests default to `node` (main process, preload, utilities). Renderer and component tests opt into `jsdom` via `// @vitest-environment jsdom` at the top of the file.
 - **Mocking Electron (CommonJS)**: Because `index.js` and `preload.js` load Electron via CommonJS `require('electron')`, main/preload tests use `createElectronMock()` and `installElectronMock()` from `test/helpers/electronMock.js` (which injects the mock into `require.cache`) and call `electronMock.reset()` between tests to prevent `ipcMain` listener leaks.
-- **Disk persistence**: `test/main/index.test.js` uses real temporary directories (`os.tmpdir()`) rather than mocking `fs`, exercising `load-json-file` and `write-json-file` for real. Because `save()` does not return a Promise (#216), persistence assertions wait with `vi.waitFor(...)` and temp dirs are removed in `afterAll`.
+- **Disk persistence**: `test/main/index.test.js` uses real temporary directories (`os.tmpdir()`) rather than mocking `fs`, exercising the native `fs` atomic persistence and serialized write queue for real. Pending writes are drained via `_writeQueue` in `afterEach` and temp dirs are removed in `afterAll`.
 - **Styles in tests**: `vitest.config.mjs` intercepts `.scss`/`.sass`/`.css` imports with a virtual empty module so `src/app/index.jsx` can be tested without compiling SCSS in Vitest.
 - **`ReactModal` components**: Tests for `ListField` and `SecretField` mount into a dedicated `div` passed to `ReactModal.setAppElement(appRoot)` (passing `document.body` causes ReactModal to set `aria-hidden="true"` on its own portal).
 - **Known bugs tracked with `it.fails`**: Confirmed bugs with open GitHub issues are encoded as `it.fails('... (GH #N)', ...)` tests. When fixing one of those issues, remove `.fails` from the corresponding test so it actively guards the fix.
@@ -125,10 +126,9 @@ The test suite uses **Vitest** + **React Testing Library** + **jsdom** (`vitest.
 Keep these in mind when upgrading dependencies, refactoring, or writing tests:
 
 1. **Global `ipcMain` listener leaks**: `new ElectronPreferences(...)` registers listeners directly on `ipcMain` without removing them on teardown. Unit tests instantiating `ElectronPreferences` multiple times must mock or clean up `ipcMain` listeners between tests.
-2. **Unawaited async writes**: `save()` invokes `writeJsonFile(...)` without returning or awaiting the Promise. Tests checking disk persistence need to account for async writes (or `save()` should return the Promise).
-3. **Renderer state sync**: `src/app/index.jsx` mutates `preferences` in place in `onFieldChange`, uses deprecated `ReactDOM.render` (React 18), and does not subscribe to `api.onPreferencesUpdated` to refresh an already-open preferences window when preferences change from the main process.
-4. **Known bugs in main process & field/UI components** (covered by `it.fails` tests where applicable):
-   - `index.js`: `value()` with no arguments returns `undefined` instead of a deep clone of all preferences (#226); `getBrowserWindowOptions()` overwrites `webPreferences.devTools` with `undefined` when `debug` is falsy (#227); `save()` does not return the `writeJsonFile` Promise (#216).
+2. **Renderer state sync**: `src/app/index.jsx` mutates `preferences` in place in `onFieldChange`, uses deprecated `ReactDOM.render` (React 18), and does not subscribe to `api.onPreferencesUpdated` to refresh an already-open preferences window when preferences change from the main process.
+3. **Known bugs in main process & field/UI components** (covered by `it.fails` tests where applicable):
+   - `index.js`: `value()` with no arguments returns `undefined` instead of a deep clone of all preferences (#226); `getBrowserWindowOptions()` overwrites `webPreferences.devTools` with `undefined` when `debug` is falsy (#227).
    - `fields/accelerator/index.jsx`: `modifierKeyCodes` is an Array but calls `.has(event.which)` (throws if `allowOnlyModifier` is enabled, #218).
    - `sidebar/index.jsx`: `onTablistKeyDown` is passed unbound (`onKeyDown={ this.onTablistKeyDown }`), making `this` undefined during keyboard navigation (#196); `<HideableComponent>` in `sidebar/index.jsx` and `main/index.jsx` is missing a `key` prop on the outer element (#221).
    - `fields/button/index.jsx`: compares `this.hideLabel === 'true'` (string) instead of boolean `true` (#219).
@@ -136,6 +136,6 @@ Keep these in mind when upgrading dependencies, refactoring, or writing tests:
    - `fields/list/index.jsx`: sets `selected` on `<option>` instead of controlling `<select value={...}>`, and never calls `ReactModal.setAppElement(...)` (#221).
    - `fields/slider/index.jsx`: treats `value={0}` as falsy (`this.props.value || this.min`) and truncates fractional `step` values via `Number.parseInt` (#228).
    - Multiple field components (`ListField`, `DirectoryField`, `FileField`, `ColorField`, `CheckboxField`, `RadioField`) declare `PropTypes` for `value` that mismatch supported runtime types (#229).
-5. **Remaining stale dependencies (#222)**: `load-json-file` / `write-json-file` (ESM-only in newer majors while `index.js` is CommonJS), `eslint` v8 / `xo` v0.52 (#225), and `react-color` (unmaintained with React 18 peer warnings).
-6. **Duplicate IPC channels**: `index.js` defines both `restoreDefaults` and `resetToDefaults` with identical behavior.
-7. **Security sensitivity**: `preload.js` uses `eval` for `serialize-javascript` deserialization, `fields/message/index.jsx` uses `dangerouslySetInnerHTML`, and `index.js` interpolates `config.css` / `section` into `executeJavaScript`. Be cautious not to weaken `contextIsolation` or expand untrusted input surfaces.
+4. **Remaining stale dependencies (#222)**: `eslint` v8 / `xo` v0.52 (#225), and `react-color` (unmaintained with React 18 peer warnings).
+5. **Duplicate IPC channels**: `index.js` defines both `restoreDefaults` and `resetToDefaults` with identical behavior.
+6. **Security sensitivity**: `preload.js` uses `eval` for `serialize-javascript` deserialization, `fields/message/index.jsx` uses `dangerouslySetInnerHTML`, and `index.js` interpolates `config.css` / `section` into `executeJavaScript`. Be cautious not to weaken `contextIsolation` or expand untrusted input surfaces.
