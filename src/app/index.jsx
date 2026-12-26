@@ -1,5 +1,3 @@
-/* global api, document */
-
 /* Electron Renderer Process */
 'use strict';
 
@@ -82,6 +80,7 @@ class App extends React.Component {
 
 }
 
+// eslint-disable-next-line react/no-deprecated -- Tracked in #217
 ReactDOM.render(
 	<App />,
 	document.querySelector('#window'),

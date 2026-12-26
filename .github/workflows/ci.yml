@@ -44,5 +44,8 @@ jobs:
       - name: Build renderer bundle
         run: npm run build
 
-      - name: Lint test files
-        run: npx eslint --ext .js,.jsx,.mjs test/ vitest.config.mjs
+      - name: Lint codebase
+        run: npm run lint
+
+      - name: Check code formatting
+        run: npm run format:check

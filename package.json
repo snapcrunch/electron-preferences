@@ -17,7 +17,10 @@
     "build"
   ],
   "scripts": {
-    "lint": "eslint . --fix --ext .js,.jsx,.ts,.tsx",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write \"**/*.{js,jsx,mjs}\"",
+    "format:check": "prettier --check \"**/*.{js,jsx,mjs}\"",
     "test": "vitest run",
     "test:watch": "vitest",
     "example": "cd example && electron main.js",
@@ -32,6 +35,7 @@
     "@babel/core": "^7.29.21",
     "@babel/preset-env": "^7.29.20",
     "@babel/preset-react": "^7.29.17",
+    "@eslint/js": "^9.39.5",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.3",
@@ -41,9 +45,12 @@
     "copy-webpack-plugin": "^14.0.0",
     "css-loader": "^7.1.5",
     "electron": "^45.8.2",
-    "eslint": "^8.25.0",
-    "eslint-plugin-react": "^7.31.10",
+    "eslint": "^9.39.5",
+    "eslint-config-prettier": "^10.2.0",
+    "eslint-plugin-react": "^7.37.5",
+    "globals": "^17.15.1",
     "jsdom": "^31.3.0",
+    "prettier": "^3.10.3",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
     "rimraf": "^6.1.6",
@@ -53,8 +60,7 @@
     "vite": "^8.4.6",
     "vitest": "^5.1.2",
     "webpack": "^5.114.4",
-    "webpack-cli": "^8.0.0",
-    "xo": "^0.52.4"
+    "webpack-cli": "^8.0.0"
   },
   "dependencies": {
     "eventemitter2": "^6.4.9",
@@ -63,54 +69,6 @@
     "react-color": "^2.19.3",
     "react-modal": "^3.16.3",
     "serialize-javascript": "^7.1.6"
-  },
-  "xo": {
-    "envs": [
-      "node",
-      "browser"
-    ],
-    "rules": {
-      "array-bracket-spacing": [
-        "error",
-        "always"
-      ],
-      "padded-blocks": [
-        "error",
-        {
-          "blocks": "always",
-          "switches": "always",
-          "classes": "always"
-        }
-      ],
-      "padding-line-between-statements": [
-        "error",
-        {
-          "blankLine": "always",
-          "prev": "multiline-block-like",
-          "next": "*"
-        },
-        {
-          "blankLine": "always",
-          "prev": "*",
-          "next": "return"
-        }
-      ],
-      "no-redeclare": 0,
-      "object-curly-spacing": [
-        "error",
-        "always"
-      ],
-      "semi": [
-        2,
-        "always"
-      ],
-      "space-in-parens": [
-        "error",
-        "never"
-      ],
-      "unicorn/prefer-module": 0
-    },
-    "semicolon": true
   },
   "prettier": {
     "trailingComma": "es5",

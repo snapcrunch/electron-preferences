@@ -10,6 +10,7 @@ class HideableComponent extends React.Component {
 
     if (isHidden) return null;
 
+    // eslint-disable-next-line react/prop-types -- Tracked in #229
     return this.props.children;
 
   }

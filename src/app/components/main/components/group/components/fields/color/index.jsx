@@ -1,4 +1,3 @@
-/* global document */
 'use strict';
 
 import React from 'react';

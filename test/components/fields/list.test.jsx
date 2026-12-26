@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-/* global document */
 import React from 'react';
 import ReactModal from 'react-modal';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';

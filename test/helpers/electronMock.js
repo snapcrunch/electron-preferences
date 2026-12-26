@@ -61,7 +61,6 @@ export function createElectronMock() {
 
 	}
 
-	// eslint-disable-next-line prefer-arrow-callback
 	const BrowserWindow = vi.fn(function (options) {
 
 		return new MockBrowserWindow(options);

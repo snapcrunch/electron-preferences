@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-/* global document, Element */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { screen, fireEvent } from '@testing-library/react';
 

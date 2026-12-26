@@ -17,7 +17,8 @@ Guidance for AI coding agents working on `electron-preferences`.
 ## Repository Layout
 
 ```text
-.github/workflows/ci.yml  # GitHub Actions CI (Node 22: tests, build, test lint)
+.github/workflows/ci.yml  # GitHub Actions CI (Node 22: tests, build, lint, format check)
+eslint.config.mjs         # ESLint 9 flat config (@eslint/js + react + eslint-config-prettier)
 index.js                  # Main-process ElectronPreferences class & ipcMain handlers (CommonJS)
 preload.js                # Context-isolated preload script exposing window.api (CommonJS)
 webpack.config.js         # Bundles src/app/index.jsx -> build/app.js and copies assets/ -> build/
@@ -55,7 +56,10 @@ misc/
 | --- | --- |
 | `npm run build` | Clean `./build` and run production Webpack build (also runs via `prepare`). |
 | `npm run build:dev` | Clean `./build` and run development Webpack build. |
-| `npm run lint` | Run `eslint . --fix --ext .js,.jsx,.ts,.tsx` (**mutates files in place**). |
+| `npm run lint` | Run ESLint across the repository (non-mutating check). |
+| `npm run lint:fix` | Run ESLint with `--fix` across the repository. |
+| `npm run format` | Format all `.js`, `.jsx`, and `.mjs` files in place with Prettier. |
+| `npm run format:check` | Verify Prettier formatting across all `.js`, `.jsx`, and `.mjs` files. |
 | `npm run example` | Launch the demo Electron app (`cd example && electron main.js`). Requires `build/`. |
 | `npm run build:example` | Run `npm run build` followed by `npm run example`. |
 | `npm test` | Run the Vitest unit and component test suite once (`vitest run`). |
@@ -107,8 +111,8 @@ The test suite uses **Vitest** + **React Testing Library** + **jsdom** (`vitest.
 - **Styles in tests**: `vitest.config.mjs` intercepts `.scss`/`.sass`/`.css` imports with a virtual empty module so `src/app/index.jsx` can be tested without compiling SCSS in Vitest.
 - **`ReactModal` components**: Tests for `ListField` and `SecretField` mount into a dedicated `div` passed to `ReactModal.setAppElement(appRoot)` (passing `document.body` causes ReactModal to set `aria-hidden="true"` on its own portal).
 - **Known bugs tracked with `it.fails`**: Confirmed bugs with open GitHub issues are encoded as `it.fails('... (GH #N)', ...)` tests. When fixing one of those issues, remove `.fails` from the corresponding test so it actively guards the fix.
-- **Linting tests**: Check test files with `npx eslint --ext .js,.jsx,.mjs test/ vitest.config.mjs` without mutating untouched source files.
-- **CI (`.github/workflows/ci.yml`)**: Runs on `ubuntu-latest` (Node 22) for pushes and PRs targeting `development` or `main`. Installs with `ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci`, then runs `npm test`, `npm run build`, and the test ESLint check.
+- **Linting & formatting**: Run `npm run lint` and `npm run format:check` across the entire repository (both are non-mutating).
+- **CI (`.github/workflows/ci.yml`)**: Runs on `ubuntu-latest` (Node 22) for pushes and PRs targeting `development` or `main`. Installs with `ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci`, then runs `npm test`, `npm run build`, `npm run lint`, and `npm run format:check`.
 - **Electron E2E**: Full Playwright + Electron E2E tests are not yet set up and are tracked as a follow-up in #230.
 
 ## Code Style & Tooling Conventions
@@ -116,10 +120,11 @@ The test suite uses **Vitest** + **React Testing Library** + **jsdom** (`vitest.
 - **Module formats**:
   - Main process, preload, webpack config, and `example/`: CommonJS (`'use strict'`, `require`/`module.exports`).
   - Renderer (`src/app/**`): ES modules (`import`/`export`), transpiled by Babel + Webpack.
-- **Formatting conflict (important)**:
-  - `.eslintrc` extends `plugin:react/recommended` and `xo`, enforcing **tab** indentation, `padded-blocks: always`, `array-bracket-spacing: always`, `object-curly-spacing: always`, semicolons, and blank lines before `return` / after multiline blocks.
-  - `.editorconfig` and `package.json` `"prettier"` specify **2 spaces**.
-  - Because `npm run lint` runs `eslint --fix`, avoid running it blindly across untouched files unless you intend to reformat them (or until linting/formatting config is unified).
+- **Linting & formatting**:
+  - `eslint.config.mjs` (ESLint 9 flat config) applies `@eslint/js` recommended rules, `eslint-plugin-react` recommended rules for JSX, `eslint-config-prettier` to disable conflicting stylistic rules, and `reportUnusedDisableDirectives: 'error'`.
+  - `.editorconfig` and `package.json` `"prettier"` (with `.prettierignore`) are unified on **2-space** indentation, single quotes (double quotes in JSX), semicolons, ES5 trailing commas, and LF line endings for `.js`, `.jsx`, and `.mjs` files.
+  - Per-directory globals are declared in `eslint.config.mjs` (`globals.node` for CJS/config files, `globals.browser` + `api: 'readonly'` for `src/**` and `example/renderer.js`, and both `node` and `browser` for `test/**`).
+  - Pre-existing tracked issues in `src/` carry targeted `// eslint-disable-next-line ... -- Tracked in #...` annotations (`#217`, `#221`, `#229`); remove them when fixing the underlying issues.
 
 ## Known Tech Debt & Gotchas
 
@@ -132,10 +137,10 @@ Keep these in mind when upgrading dependencies, refactoring, or writing tests:
    - `fields/accelerator/index.jsx`: `modifierKeyCodes` is an Array but calls `.has(event.which)` (throws if `allowOnlyModifier` is enabled, #218).
    - `sidebar/index.jsx`: `onTablistKeyDown` is passed unbound (`onKeyDown={ this.onTablistKeyDown }`), making `this` undefined during keyboard navigation (#196); `<HideableComponent>` in `sidebar/index.jsx` and `main/index.jsx` is missing a `key` prop on the outer element (#221).
    - `fields/button/index.jsx`: compares `this.hideLabel === 'true'` (string) instead of boolean `true` (#219).
-   - `fields/secret/index.jsx`: binds modal input to `this.value` (no getter exists; state is `this.state.updatedSecret`), misspells `this.modalCloseTimeoutMs` (getter is `modalCloseTimeoutMS`), and uses global `api` without `/* global api */` (#220).
+   - `fields/secret/index.jsx`: binds modal input to `this.value` (no getter exists; state is `this.state.updatedSecret`) and misspells `this.modalCloseTimeoutMs` (getter is `modalCloseTimeoutMS`) (#220).
    - `fields/list/index.jsx`: sets `selected` on `<option>` instead of controlling `<select value={...}>`, and never calls `ReactModal.setAppElement(...)` (#221).
    - `fields/slider/index.jsx`: treats `value={0}` as falsy (`this.props.value || this.min`) and truncates fractional `step` values via `Number.parseInt` (#228).
-   - Multiple field components (`ListField`, `DirectoryField`, `FileField`, `ColorField`, `CheckboxField`, `RadioField`) declare `PropTypes` for `value` that mismatch supported runtime types (#229).
-4. **Remaining stale dependencies (#222)**: `eslint` v8 / `xo` v0.52 (#225), and `react-color` (unmaintained with React 18 peer warnings).
+   - Multiple field components (`ListField`, `DirectoryField`, `FileField`, `ColorField`, `CheckboxField`, `RadioField`) declare `PropTypes` for `value` that mismatch supported runtime types, and `HideableComponent`/`Group` are missing `children`/`groupId`/`allPreferences` `PropTypes` (#229).
+4. **Remaining stale dependencies (#222)**: `react-color` (unmaintained with React 18 peer warnings). Note: `eslint` is on `^9.39.5` (0 vulnerabilities) until `eslint-plugin-react` adds ESLint 10 peer support.
 5. **Duplicate IPC channels**: `index.js` defines both `restoreDefaults` and `resetToDefaults` with identical behavior.
 6. **Security sensitivity**: `preload.js` uses `eval` for `serialize-javascript` deserialization, `fields/message/index.jsx` uses `dangerouslySetInnerHTML`, and `index.js` interpolates `config.css` / `section` into `executeJavaScript`. Be cautious not to weaken `contextIsolation` or expand untrusted input surfaces.

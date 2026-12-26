@@ -1,4 +1,3 @@
-/* global api */
 'use strict';
 
 import React from 'react';

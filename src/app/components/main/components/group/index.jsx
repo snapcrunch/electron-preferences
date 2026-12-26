@@ -63,6 +63,7 @@ class Group extends React.Component {
 			.filter(field => field);
 
 		return (
+			// eslint-disable-next-line react/prop-types -- Tracked in #229
 			<div className={`group key-${this.props.groupId}`}>
 				{ label }
 				{ fields }
@@ -97,6 +98,7 @@ class Group extends React.Component {
   
   get allPreferences() {
     
+    // eslint-disable-next-line react/prop-types -- Tracked in #229
     return this.props.allPreferences;
     
   }

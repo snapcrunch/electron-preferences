@@ -26,6 +26,7 @@ class Sidebar extends React.Component {
 			};
 
 			return (
+        // eslint-disable-next-line react/jsx-key -- Tracked in #221
         <HideableComponent allPreferences={ preferences } field={ section }>
           <li key={ section.id } className={ className } role="tab" id={ `tab-${section.id}` }
             aria-selected={ isActive } aria-controls={ `tabpanel-${section.id}` } tabIndex={ isActive ? 0 : -1 }

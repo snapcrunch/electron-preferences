@@ -1,4 +1,3 @@
-/* global api, document */
 'use strict';
 
 const bt = document.querySelectorAll('.bt')[0];
