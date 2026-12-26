@@ -6,11 +6,23 @@ const { app, BrowserWindow, ipcMain, webContents, dialog, safeStorage } = electr
 const path = require('path');
 const url = require('url');
 const fs = require('fs');
+const crypto = require('crypto');
 const _ = require('lodash');
 const { EventEmitter2 } = require('eventemitter2');
-const loadJsonFile = require('load-json-file');
-const writeJsonFile = require('write-json-file');
 const jsonSerializer = require('serialize-javascript'); //also serializes functions etc.
+
+function readJsonFileSync(filePath) {
+
+	let content = fs.readFileSync(filePath, 'utf8');
+	if (content.charCodeAt(0) === 0xFEFF) {
+
+		content = content.slice(1);
+
+	}
+
+	return JSON.parse(content);
+
+}
 
 class ElectronPreferences extends EventEmitter2 {
 
@@ -73,7 +85,7 @@ class ElectronPreferences extends EventEmitter2 {
 
 			if (fs.existsSync(this.dataStore)) {
 
-				this.preferences = loadJsonFile.sync(this.dataStore);
+				this.preferences = readJsonFileSync(this.dataStore);
 
 			}
 
@@ -117,7 +129,8 @@ class ElectronPreferences extends EventEmitter2 {
 
 		}
 
-		this.save();
+		this._writeQueue = Promise.resolve();
+		this._saveInBackground();
 
 		ipcMain.on('showPreferences', (_, section) => {
 
@@ -146,7 +159,7 @@ class ElectronPreferences extends EventEmitter2 {
 		ipcMain.on('restoreDefaults', _ => {
 
 			this.preferences = this.defaults;
-			this.save();
+			this._saveInBackground();
 			this.broadcast();
 
 		});
@@ -166,7 +179,7 @@ class ElectronPreferences extends EventEmitter2 {
 		ipcMain.on('setPreferences', (event, value) => {
 
 			this.preferences = value;
-			this.save();
+			this._saveInBackground();
 			this.broadcast();
 			this.emit('save', Object.freeze(_.cloneDeep(this.preferences)));
 			event.returnValue = null;
@@ -265,11 +278,66 @@ class ElectronPreferences extends EventEmitter2 {
 
 	}
 
+	_saveInBackground() {
+
+		Promise.resolve(this.save()).catch(error => {
+
+			console.error(`Error saving preferences to ${this.dataStore}: ${error}`);
+
+		});
+
+	}
+
 	save() {
 
-		writeJsonFile(this.dataStore, this.preferences, {
-			indent: 4,
-		});
+		const { dataStore } = this;
+		let json;
+
+		try {
+
+			const serialized = JSON.stringify(this.preferences, null, 4);
+			if (serialized === undefined) {
+
+				return Promise.reject(new TypeError('Expected preferences data to serialize.'));
+
+			}
+
+			json = `${serialized}\n`;
+
+		} catch (error) {
+
+			return Promise.reject(error);
+
+		}
+
+		const writeOperation = async () => {
+
+			const dir = path.dirname(dataStore);
+			await fs.promises.mkdir(dir, { recursive: true });
+
+			const tmpFile = path.join(
+				dir,
+				`.${path.basename(dataStore)}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`,
+			);
+
+			try {
+
+				await fs.promises.writeFile(tmpFile, json, 'utf8');
+				await fs.promises.rename(tmpFile, dataStore);
+
+			} catch (error) {
+
+				await fs.promises.unlink(tmpFile).catch(() => {});
+				throw error;
+
+			}
+
+		};
+
+		const currentWrite = (this._writeQueue || Promise.resolve()).then(writeOperation, writeOperation);
+		this._writeQueue = currentWrite.catch(() => {});
+
+		return currentWrite;
 
 	}
 
@@ -283,13 +351,13 @@ class ElectronPreferences extends EventEmitter2 {
 				_.set(this.preferences, key, value);
 
 			});
-			this.save();
+			this._saveInBackground();
 			this.broadcast();
 
 		} else if (!_.isUndefined(key) && !_.isUndefined(value)) {
 
 			_.set(this.preferences, key, value);
-			this.save();
+			this._saveInBackground();
 			this.broadcast();
 
 		} else if (_.isUndefined(value)) {
@@ -499,10 +567,10 @@ class ElectronPreferences extends EventEmitter2 {
 
 	resetToDefaults() {
 
-					this._preferences = this.defaults;
-					
-					this.save();
-					this.broadcast();
+		this._preferences = this.defaults;
+		this._saveInBackground();
+		this.broadcast();
+
 	}
   
   decrypt(encryptedSecretString) {

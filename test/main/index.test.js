@@ -14,6 +14,7 @@ const ElectronPreferences = require('../../index.js');
 describe('ElectronPreferences (main process)', () => {
 
 	const tempDirs = [];
+	const createdInstances = [];
 	let tempDir;
 	let dataStore;
 
@@ -26,21 +27,16 @@ describe('ElectronPreferences (main process)', () => {
 
 	});
 
-	afterEach(() => {
+	afterEach(async () => {
 
+		await Promise.all(createdInstances.splice(0).map(instance => instance._writeQueue));
 		electronMock.reset();
 		vi.restoreAllMocks();
 
 	});
 
-	afterAll(async () => {
+	afterAll(() => {
 
-		// Allow unawaited writeJsonFile calls from save() (GH #216) to settle before removing temp dirs
-		await new Promise(resolve => {
-
-			setTimeout(resolve, 50);
-
-		});
 		for (const dir of tempDirs) {
 
 			fs.rmSync(dir, { recursive: true, force: true });
@@ -51,7 +47,7 @@ describe('ElectronPreferences (main process)', () => {
 
 	function createPrefs(overrides = {}) {
 
-		return new ElectronPreferences({
+		const instance = new ElectronPreferences({
 			config: {
 				dataStore,
 				...(overrides.config || {}),
@@ -98,6 +94,9 @@ describe('ElectronPreferences (main process)', () => {
 			...overrides,
 			...(overrides.config ? { config: { dataStore, ...overrides.config } } : {}),
 		});
+		createdInstances.push(instance);
+
+		return instance;
 
 	}
 
@@ -117,6 +116,7 @@ describe('ElectronPreferences (main process)', () => {
 				dataStore,
 				css: 'custom.css',
 			});
+			createdInstances.push(prefs);
 
 			expect(prefs.dataStore).toBe(dataStore);
 			expect(prefs.config.css).toBe('custom.css');
@@ -170,6 +170,21 @@ describe('ElectronPreferences (main process)', () => {
 			fs.writeFileSync(dataStore, JSON.stringify({
 				about: { firstName: 'Grace' },
 			}));
+
+			const prefs = createPrefs();
+
+			expect(prefs.preferences).toEqual({
+				about: { firstName: 'Grace', lastName: 'Lovelace' },
+				theme: { mode: 'system' },
+			});
+
+		});
+
+		it('loads existing preferences file with a UTF-8 BOM', () => {
+
+			fs.writeFileSync(dataStore, `\uFEFF${JSON.stringify({
+				about: { firstName: 'Grace' },
+			})}`, 'utf8');
 
 			const prefs = createPrefs();
 
@@ -266,12 +281,96 @@ describe('ElectronPreferences (main process)', () => {
 
 		});
 
-		it.fails('returns a Promise from save() (GH #216)', () => {
+		it('returns a Promise from save() that persists formatted JSON atomically (GH #216)', async () => {
 
 			const prefs = createPrefs();
+			prefs.preferences.about.firstName = 'Margaret';
+
 			const result = prefs.save();
 
 			expect(result).toBeInstanceOf(Promise);
+			await result;
+
+			const raw = fs.readFileSync(dataStore, 'utf8');
+			expect(raw).toBe(`${JSON.stringify(prefs.preferences, null, 4)}\n`);
+			expect(fs.readdirSync(tempDir)).toEqual([ 'preferences.json' ]);
+
+		});
+
+		it('creates missing parent directories when saving to a nested dataStore path', async () => {
+
+			const nestedDataStore = path.join(tempDir, 'nested', 'dir', 'preferences.json');
+			const prefs = createPrefs({
+				config: {
+					dataStore: nestedDataStore,
+				},
+			});
+
+			await prefs.save();
+
+			expect(fs.existsSync(nestedDataStore)).toBe(true);
+			expect(JSON.parse(fs.readFileSync(nestedDataStore, 'utf8'))).toEqual(prefs.preferences);
+
+		});
+
+		it('serializes rapid concurrent save() calls so the final state wins without leftover temp files', async () => {
+
+			const prefs = createPrefs();
+			const writes = [];
+
+			for (let i = 1; i <= 10; i++) {
+
+				prefs.preferences = {
+					...prefs.preferences,
+					about: {
+						...prefs.preferences.about,
+						firstName: `Name-${i}`,
+					},
+				};
+				writes.push(prefs.save());
+
+			}
+
+			await Promise.all(writes);
+
+			const saved = JSON.parse(fs.readFileSync(dataStore, 'utf8'));
+			expect(saved.about.firstName).toBe('Name-10');
+			expect(fs.readdirSync(tempDir)).toEqual([ 'preferences.json' ]);
+
+		});
+
+		it('rejects save() on serialization or write failure and recovers for subsequent saves', async () => {
+
+			const prefs = createPrefs();
+			await prefs.save();
+
+			const originalPreferences = prefs.preferences;
+			prefs.preferences = undefined;
+			await expect(prefs.save()).rejects.toThrow(TypeError);
+
+			// Queue recovers for subsequent valid saves
+			prefs.preferences = {
+				...originalPreferences,
+				about: { ...originalPreferences.about, firstName: 'Recovered' },
+			};
+			await prefs.save();
+
+			const saved = JSON.parse(fs.readFileSync(dataStore, 'utf8'));
+			expect(saved.about.firstName).toBe('Recovered');
+
+			// Write failure when target path is a directory cleans up temp files
+			const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+			const dirTarget = path.join(tempDir, 'blocked-target');
+			fs.mkdirSync(dirTarget);
+			const failingPrefs = createPrefs({
+				config: {
+					dataStore: dirTarget,
+				},
+			});
+
+			await expect(failingPrefs.save()).rejects.toThrow();
+			expect(fs.readdirSync(tempDir).filter(name => name.endsWith('.tmp'))).toEqual([]);
+			errorSpy.mockRestore();
 
 		});
 
