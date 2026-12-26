@@ -17,6 +17,7 @@ Guidance for AI coding agents working on `electron-preferences`.
 ## Repository Layout
 
 ```text
+.github/workflows/ci.yml  # GitHub Actions CI (Node 22: tests, build, test lint)
 index.js                  # Main-process ElectronPreferences class & ipcMain handlers (CommonJS)
 preload.js                # Context-isolated preload script exposing window.api (CommonJS)
 webpack.config.js         # Bundles src/app/index.jsx -> build/app.js and copies assets/ -> build/
@@ -106,6 +107,7 @@ The test suite uses **Vitest** + **React Testing Library** + **jsdom** (`vitest.
 - **`ReactModal` components**: Tests for `ListField` and `SecretField` mount into a dedicated `div` passed to `ReactModal.setAppElement(appRoot)` (passing `document.body` causes ReactModal to set `aria-hidden="true"` on its own portal).
 - **Known bugs tracked with `it.fails`**: Confirmed bugs with open GitHub issues are encoded as `it.fails('... (GH #N)', ...)` tests. When fixing one of those issues, remove `.fails` from the corresponding test so it actively guards the fix.
 - **Linting tests**: Check test files with `npx eslint --ext .js,.jsx,.mjs test/ vitest.config.mjs` without mutating untouched source files.
+- **CI (`.github/workflows/ci.yml`)**: Runs on `ubuntu-latest` (Node 22) for pushes and PRs targeting `development` or `main`. Installs with `ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci --legacy-peer-deps` (until #222 removes `cache-loader`), then runs `npm test`, `npm run build`, and the test ESLint check.
 - **Electron E2E**: Full Playwright + Electron E2E tests are not yet set up and are tracked as a follow-up in #230.
 
 ## Code Style & Tooling Conventions
