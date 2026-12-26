@@ -316,26 +316,145 @@ describe('ElectronPreferences (main process)', () => {
 		it('serializes rapid concurrent save() calls so the final state wins without leftover temp files', async () => {
 
 			const prefs = createPrefs();
-			const writes = [];
+			await prefs._writeQueue;
 
-			for (let i = 1; i <= 10; i++) {
+			const realOpen = fs.promises.open.bind(fs.promises);
+			let first = true;
+			vi.spyOn(fs.promises, 'open').mockImplementation(async (...args) => {
 
-				prefs.preferences = {
-					...prefs.preferences,
-					about: {
-						...prefs.preferences.about,
-						firstName: `Name-${i}`,
-					},
-				};
-				writes.push(prefs.save());
+				if (first) {
 
-			}
+					first = false;
+					await new Promise(resolve => {
 
-			await Promise.all(writes);
+						setTimeout(resolve, 30);
+
+					});
+
+				}
+
+				return realOpen(...args);
+
+			});
+
+			prefs.preferences = {
+				...prefs.preferences,
+				about: { ...prefs.preferences.about, firstName: 'First' },
+			};
+			const p1 = prefs.save();
+
+			prefs.preferences = {
+				...prefs.preferences,
+				about: { ...prefs.preferences.about, firstName: 'Second' },
+			};
+			const p2 = prefs.save();
+
+			await Promise.all([ p1, p2 ]);
 
 			const saved = JSON.parse(fs.readFileSync(dataStore, 'utf8'));
-			expect(saved.about.firstName).toBe('Name-10');
+			expect(saved.about.firstName).toBe('Second');
 			expect(fs.readdirSync(tempDir)).toEqual([ 'preferences.json' ]);
+
+		});
+
+		it('preserves symlinks by writing to the resolved real target path', async () => {
+
+			const realTarget = path.join(tempDir, 'real-preferences.json');
+			const symlinkPath = path.join(tempDir, 'linked-preferences.json');
+			fs.writeFileSync(realTarget, JSON.stringify({
+				about: { firstName: 'Initial' },
+			}));
+			fs.symlinkSync(realTarget, symlinkPath);
+
+			const prefs = createPrefs({
+				config: {
+					dataStore: symlinkPath,
+				},
+			});
+			await prefs._writeQueue;
+
+			prefs.preferences = {
+				...prefs.preferences,
+				about: { ...prefs.preferences.about, firstName: 'UpdatedViaSymlink' },
+			};
+			await prefs.save();
+
+			expect(fs.lstatSync(symlinkPath).isSymbolicLink()).toBe(true);
+			expect(JSON.parse(fs.readFileSync(realTarget, 'utf8')).about.firstName).toBe('UpdatedViaSymlink');
+
+		});
+
+		it.skipIf(process.platform === 'win32')('preserves existing file permissions and fsyncs before rename', async () => {
+
+			fs.writeFileSync(dataStore, JSON.stringify({
+				about: { firstName: 'Locked' },
+			}), { mode: 0o600 });
+			fs.chmodSync(dataStore, 0o600);
+
+			const prefs = createPrefs();
+			await prefs._writeQueue;
+
+			const realOpen = fs.promises.open.bind(fs.promises);
+			let syncSpy;
+			vi.spyOn(fs.promises, 'open').mockImplementation(async (...args) => {
+
+				const handle = await realOpen(...args);
+				syncSpy = vi.spyOn(handle, 'sync');
+
+				return handle;
+
+			});
+
+			prefs.preferences = {
+				...prefs.preferences,
+				about: { ...prefs.preferences.about, firstName: 'StillLocked' },
+			};
+			await prefs.save();
+
+			expect(syncSpy).toHaveBeenCalledTimes(1);
+			expect(fs.statSync(dataStore).mode % 0o1000).toBe(0o600);
+
+		});
+
+		it('retries transient EPERM/EBUSY rename failures on win32', async () => {
+
+			const prefs = createPrefs();
+			await prefs._writeQueue;
+
+			vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+			const realRename = fs.promises.rename.bind(fs.promises);
+			let attempts = 0;
+			const renameSpy = vi.spyOn(fs.promises, 'rename').mockImplementation(async (...args) => {
+
+				attempts++;
+				if (attempts === 1) {
+
+					const error = new Error('busy');
+					error.code = 'EBUSY';
+					throw error;
+
+				}
+
+				if (attempts === 2) {
+
+					const error = new Error('perm');
+					error.code = 'EPERM';
+					throw error;
+
+				}
+
+				return realRename(...args);
+
+			});
+
+			prefs.preferences = {
+				...prefs.preferences,
+				about: { ...prefs.preferences.about, firstName: 'Retried' },
+			};
+			await prefs.save();
+
+			expect(renameSpy).toHaveBeenCalledTimes(3);
+			expect(JSON.parse(fs.readFileSync(dataStore, 'utf8')).about.firstName).toBe('Retried');
 
 		});
 

@@ -24,6 +24,34 @@ function readJsonFileSync(filePath) {
 
 }
 
+async function renameWithRetry(from, to) {
+
+	for (let attempt = 0; ; attempt++) {
+
+		try {
+
+			return await fs.promises.rename(from, to);
+
+		} catch (error) {
+
+			if (process.platform !== 'win32' || attempt >= 5 || ![ 'EPERM', 'EACCES', 'EBUSY' ].includes(error.code)) {
+
+				throw error;
+
+			}
+
+			await new Promise(resolve => {
+
+				setTimeout(resolve, 20 * (2 ** attempt));
+
+			});
+
+		}
+
+	}
+
+}
+
 class ElectronPreferences extends EventEmitter2 {
 
 	constructor(options = {}) {
@@ -280,7 +308,7 @@ class ElectronPreferences extends EventEmitter2 {
 
 	_saveInBackground() {
 
-		Promise.resolve(this.save()).catch(error => {
+		this.save().catch(error => {
 
 			console.error(`Error saving preferences to ${this.dataStore}: ${error}`);
 
@@ -312,20 +340,46 @@ class ElectronPreferences extends EventEmitter2 {
 
 		const writeOperation = async () => {
 
-			const dir = path.dirname(dataStore);
+			const target = await fs.promises.realpath(dataStore).catch(() => dataStore);
+			const dir = path.dirname(target);
 			await fs.promises.mkdir(dir, { recursive: true });
+
+			let mode;
+			try {
+
+				({ mode } = await fs.promises.stat(target));
+
+			} catch {}
 
 			const tmpFile = path.join(
 				dir,
-				`.${path.basename(dataStore)}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`,
+				`.${path.basename(target)}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`,
 			);
 
+			let handle;
 			try {
 
-				await fs.promises.writeFile(tmpFile, json, 'utf8');
-				await fs.promises.rename(tmpFile, dataStore);
+				handle = await fs.promises.open(tmpFile, 'w', mode);
+				await handle.writeFile(json, 'utf8');
+				await handle.sync();
+				await handle.close();
+				handle = undefined;
+
+				if (mode !== undefined) {
+
+					await fs.promises.chmod(tmpFile, mode);
+
+				}
+
+				await renameWithRetry(tmpFile, target);
 
 			} catch (error) {
+
+				if (handle) {
+
+					await handle.close().catch(() => {});
+
+				}
 
 				await fs.promises.unlink(tmpFile).catch(() => {});
 				throw error;
