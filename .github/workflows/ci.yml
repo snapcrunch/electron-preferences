@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - development
+      - main
+  pull_request:
+    branches:
+      - development
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test-and-build:
+    name: Test & Build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        # --legacy-peer-deps is needed until cache-loader@4 / webpack@5 peer conflict is removed (#222)
+        # ELECTRON_SKIP_BINARY_DOWNLOAD avoids downloading the ~100MB Electron binary for mocked unit tests (#230 will run E2E separately)
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: npm ci --legacy-peer-deps
+
+      - name: Run test suite
+        run: npm test
+
+      - name: Build renderer bundle
+        run: npm run build
+
+      - name: Lint test files
+        run: npx eslint --ext .js,.jsx,.mjs test/ vitest.config.mjs
