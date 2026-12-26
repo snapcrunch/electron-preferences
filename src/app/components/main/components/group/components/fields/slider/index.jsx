@@ -28,7 +28,7 @@ class SliderField extends React.Component {
   }
 
   get value() {
-    return this.props.value || this.min;
+    return this.props.value ?? this.min;
   }
 
   get label() {
@@ -52,7 +52,7 @@ class SliderField extends React.Component {
   }
 
   onChange(e) {
-    return this.props.onChange(Number.parseInt(e.target.value, 10));
+    return this.props.onChange(Number.parseFloat(e.target.value));
   }
 }
 
