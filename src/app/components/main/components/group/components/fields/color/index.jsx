@@ -2,17 +2,178 @@
 
 import React from 'react';
 import PropTypes from 'prop-types';
-import { ChromePicker } from 'react-color';
+import {
+  HexColorPicker,
+  HexColorInput,
+  RgbaColorPicker,
+  HslaColorPicker,
+} from 'react-colorful';
+
+const DEFAULT_HEX = '#fff';
+const DEFAULT_RGBA = { r: 255, g: 255, b: 255, a: 1 };
+const DEFAULT_HSLA = { h: 0, s: 0, l: 1, a: 1 };
+
+function clamp(value, min, max) {
+  return Math.min(Math.max(value, min), max);
+}
+
+function round(value, decimals = 0) {
+  const factor = 10 ** decimals;
+  return Math.round(value * factor) / factor;
+}
+
+function hexToRgba(hex) {
+  if (typeof hex !== 'string') {
+    return { ...DEFAULT_RGBA };
+  }
+
+  const cleaned = hex.trim().replace(/^#/, '');
+
+  if (/^[0-9a-f]{3,4}$/i.test(cleaned)) {
+    const r = Number.parseInt(cleaned[0] + cleaned[0], 16);
+    const g = Number.parseInt(cleaned[1] + cleaned[1], 16);
+    const b = Number.parseInt(cleaned[2] + cleaned[2], 16);
+    const a =
+      cleaned.length === 4
+        ? round(Number.parseInt(cleaned[3] + cleaned[3], 16) / 255, 2)
+        : 1;
+    return { r, g, b, a };
+  }
+
+  if (/^[0-9a-f]{6}([0-9a-f]{2})?$/i.test(cleaned)) {
+    const r = Number.parseInt(cleaned.slice(0, 2), 16);
+    const g = Number.parseInt(cleaned.slice(2, 4), 16);
+    const b = Number.parseInt(cleaned.slice(4, 6), 16);
+    const a =
+      cleaned.length === 8
+        ? round(Number.parseInt(cleaned.slice(6, 8), 16) / 255, 2)
+        : 1;
+    return { r, g, b, a };
+  }
+
+  return { ...DEFAULT_RGBA };
+}
+
+function rgbaToHex({ r, g, b }) {
+  const toHex = (channel) =>
+    clamp(Math.round(channel), 0, 255).toString(16).padStart(2, '0');
+  return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+}
+
+function rgbaToHsla({ r, g, b, a = 1 }) {
+  const rn = clamp(r, 0, 255) / 255;
+  const gn = clamp(g, 0, 255) / 255;
+  const bn = clamp(b, 0, 255) / 255;
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  const delta = max - min;
+  const l = (max + min) / 2;
+
+  let h = 0;
+  let s = 0;
+
+  if (delta !== 0) {
+    s = l > 0.5 ? delta / (2 - max - min) : delta / (max + min);
+    if (max === rn) {
+      h = ((gn - bn) / delta + (gn < bn ? 6 : 0)) * 60;
+    } else if (max === gn) {
+      h = ((bn - rn) / delta + 2) * 60;
+    } else {
+      h = ((rn - gn) / delta + 4) * 60;
+    }
+  }
+
+  return {
+    h: round(h, 2),
+    s: round(s, 4),
+    l: round(l, 4),
+    a: clamp(Number.isFinite(a) ? a : 1, 0, 1),
+  };
+}
+
+function normalizeRgba(value) {
+  if (value && typeof value === 'object') {
+    if (
+      typeof value.r === 'number' &&
+      typeof value.g === 'number' &&
+      typeof value.b === 'number'
+    ) {
+      return {
+        r: clamp(Math.round(value.r), 0, 255),
+        g: clamp(Math.round(value.g), 0, 255),
+        b: clamp(Math.round(value.b), 0, 255),
+        a: clamp(typeof value.a === 'number' ? value.a : 1, 0, 1),
+      };
+    }
+
+    if (value.rgb) {
+      return normalizeRgba(value.rgb);
+    }
+
+    if (typeof value.hex === 'string') {
+      return hexToRgba(value.hex);
+    }
+  }
+
+  if (typeof value === 'string') {
+    return hexToRgba(value);
+  }
+
+  return { ...DEFAULT_RGBA };
+}
+
+function normalizeHsla(value) {
+  if (value && typeof value === 'object') {
+    if (
+      typeof value.h === 'number' &&
+      typeof value.s === 'number' &&
+      typeof value.l === 'number'
+    ) {
+      return {
+        h: clamp(value.h, 0, 360),
+        s: clamp(value.s, 0, 1),
+        l: clamp(value.l, 0, 1),
+        a: clamp(typeof value.a === 'number' ? value.a : 1, 0, 1),
+      };
+    }
+
+    if (value.hsl) {
+      return normalizeHsla(value.hsl);
+    }
+
+    if (value.rgb) {
+      return rgbaToHsla(normalizeRgba(value.rgb));
+    }
+
+    if (typeof value.hex === 'string') {
+      return rgbaToHsla(hexToRgba(value.hex));
+    }
+  }
+
+  if (typeof value === 'string') {
+    return rgbaToHsla(hexToRgba(value));
+  }
+
+  return { ...DEFAULT_HSLA };
+}
 
 class ColorField extends React.Component {
   constructor(props) {
     super(props);
     this.wrapperRef = React.createRef();
-    this.state = { displayColorPicker: false };
+    this.state = {
+      displayColorPicker: false,
+      editingChannel: null,
+    };
     this.handleClick = this.handleClick.bind(this);
     this.handleClose = this.handleClose.bind(this);
     this.handleClickOutside = this.handleClickOutside.bind(this);
-    this.onChange = this.onChange.bind(this);
+    this.handleHexChange = this.handleHexChange.bind(this);
+    this.handleRgbaChange = this.handleRgbaChange.bind(this);
+    this.handleHslaPickerChange = this.handleHslaPickerChange.bind(this);
+    this.handleDefaultRgbaChange = this.handleDefaultRgbaChange.bind(this);
+    this.handleDefaultHexChange = this.handleDefaultHexChange.bind(this);
+    this.handleChannelBlur = this.handleChannelBlur.bind(this);
   }
 
   render() {
@@ -27,13 +188,7 @@ class ColorField extends React.Component {
             <div className="color" style={this.style} />
           </div>
           {this.state.displayColorPicker ? (
-            <div className="color-popover">
-              <ChromePicker
-                color={this.value}
-                onChange={this.onChange}
-                disableAlpha={this.format === 'hex'}
-              />
-            </div>
+            <div className="color-popover">{this.renderPicker()}</div>
           ) : null}
         </div>
         {this.help && <span className="help">{this.help}</span>}
@@ -41,12 +196,157 @@ class ColorField extends React.Component {
     );
   }
 
+  renderPicker() {
+    switch (this.format) {
+      case 'hex': {
+        return (
+          <>
+            <HexColorPicker
+              color={this.hexValue}
+              onChange={this.handleHexChange}
+            />
+            <div className="color-inputs">
+              <label className="color-input-group">
+                <HexColorInput
+                  className="color-input"
+                  prefixed
+                  color={this.hexValue}
+                  onChange={this.handleHexChange}
+                  aria-label="Hex color"
+                />
+                <span className="color-input-label">Hex</span>
+              </label>
+            </div>
+          </>
+        );
+      }
+
+      case 'rgb': {
+        const rgba = this.rgbaValue;
+        return (
+          <>
+            <RgbaColorPicker color={rgba} onChange={this.handleRgbaChange} />
+            <div className="color-inputs">
+              {this.renderChannelInput('r', 'R', 'Red', rgba.r, 0, 255, 1)}
+              {this.renderChannelInput('g', 'G', 'Green', rgba.g, 0, 255, 1)}
+              {this.renderChannelInput('b', 'B', 'Blue', rgba.b, 0, 255, 1)}
+              {this.renderChannelInput('a', 'A', 'Alpha', rgba.a, 0, 1, 0.01)}
+            </div>
+          </>
+        );
+      }
+
+      case 'hsl': {
+        const pickerHsla = this.pickerHsla;
+        return (
+          <>
+            <HslaColorPicker
+              color={pickerHsla}
+              onChange={this.handleHslaPickerChange}
+            />
+            <div className="color-inputs">
+              {this.renderChannelInput(
+                'h',
+                'H',
+                'Hue',
+                pickerHsla.h,
+                0,
+                360,
+                1
+              )}
+              {this.renderChannelInput(
+                's',
+                'S%',
+                'Saturation',
+                pickerHsla.s,
+                0,
+                100,
+                1
+              )}
+              {this.renderChannelInput(
+                'l',
+                'L%',
+                'Lightness',
+                pickerHsla.l,
+                0,
+                100,
+                1
+              )}
+              {this.renderChannelInput(
+                'a',
+                'A',
+                'Alpha',
+                pickerHsla.a,
+                0,
+                1,
+                0.01
+              )}
+            </div>
+          </>
+        );
+      }
+
+      default: {
+        const rgba = this.rgbaValue;
+        return (
+          <>
+            <RgbaColorPicker
+              color={rgba}
+              onChange={this.handleDefaultRgbaChange}
+            />
+            <div className="color-inputs">
+              <label className="color-input-group">
+                <HexColorInput
+                  className="color-input"
+                  prefixed
+                  color={this.hexValue}
+                  onChange={this.handleDefaultHexChange}
+                  aria-label="Hex color"
+                />
+                <span className="color-input-label">Hex</span>
+              </label>
+            </div>
+          </>
+        );
+      }
+    }
+  }
+
+  renderChannelInput(channel, label, ariaLabel, value, min, max, step) {
+    const isEditing = this.state.editingChannel?.channel === channel;
+    const inputValue = isEditing ? this.state.editingChannel.text : value;
+
+    return (
+      <label className="color-input-group" key={channel}>
+        <input
+          className="color-input"
+          type="number"
+          min={min}
+          max={max}
+          step={step}
+          value={inputValue}
+          aria-label={ariaLabel}
+          onChange={(event) =>
+            this.handleChannelChange(channel, event.target.value, min, max)
+          }
+          onBlur={this.handleChannelBlur}
+        />
+        <span className="color-input-label">{label}</span>
+      </label>
+    );
+  }
+
   handleClick() {
-    this.setState({ displayColorPicker: !this.state.displayColorPicker });
+    this.setState((prevState) => ({
+      displayColorPicker: !prevState.displayColorPicker,
+      editingChannel: null,
+    }));
   }
 
   handleClose() {
-    this.setState({ displayColorPicker: false });
+    if (this.state.displayColorPicker) {
+      this.setState({ displayColorPicker: false, editingChannel: null });
+    }
   }
 
   componentDidMount() {
@@ -59,8 +359,111 @@ class ColorField extends React.Component {
 
   handleClickOutside(event) {
     // Do not use findDOMNode. It doesn’t work with function components and is deprecated in StrictMode. See https://reactjs.org/docs/react-dom.html#finddomnode
-    if (this.wrapperRef && !this.wrapperRef.current.contains(event.target)) {
+    if (
+      this.wrapperRef.current &&
+      !this.wrapperRef.current.contains(event.target)
+    ) {
       this.handleClose();
+    }
+  }
+
+  handleHexChange(hex) {
+    return this.props.onChange(hex.toLowerCase());
+  }
+
+  handleRgbaChange(rgba) {
+    if (this.state.editingChannel) {
+      this.setState({ editingChannel: null });
+    }
+
+    return this.props.onChange({
+      r: clamp(Math.round(rgba.r), 0, 255),
+      g: clamp(Math.round(rgba.g), 0, 255),
+      b: clamp(Math.round(rgba.b), 0, 255),
+      a: clamp(rgba.a, 0, 1),
+    });
+  }
+
+  handleHslaPickerChange(hsla) {
+    if (this.state.editingChannel) {
+      this.setState({ editingChannel: null });
+    }
+
+    return this.props.onChange({
+      h: clamp(hsla.h, 0, 360),
+      s: clamp(round(hsla.s / 100, 4), 0, 1),
+      l: clamp(round(hsla.l / 100, 4), 0, 1),
+      a: clamp(hsla.a, 0, 1),
+    });
+  }
+
+  handleDefaultRgbaChange(rgba) {
+    const normalized = {
+      r: clamp(Math.round(rgba.r), 0, 255),
+      g: clamp(Math.round(rgba.g), 0, 255),
+      b: clamp(Math.round(rgba.b), 0, 255),
+      a: clamp(rgba.a, 0, 1),
+    };
+
+    return this.props.onChange({
+      hex: rgbaToHex(normalized),
+      rgb: normalized,
+      hsl: rgbaToHsla(normalized),
+    });
+  }
+
+  handleDefaultHexChange(hex) {
+    const normalizedHex = hex.toLowerCase();
+    const rgba = {
+      ...hexToRgba(normalizedHex),
+      a: this.rgbaValue.a,
+    };
+
+    return this.props.onChange({
+      hex: normalizedHex,
+      rgb: rgba,
+      hsl: rgbaToHsla(rgba),
+    });
+  }
+
+  handleChannelChange(channel, rawValue, min, max) {
+    this.setState({ editingChannel: { channel, text: rawValue } });
+
+    if (rawValue === '' || rawValue === '-' || rawValue === '.') {
+      return;
+    }
+
+    const parsed = Number(rawValue);
+    if (!Number.isFinite(parsed)) {
+      return;
+    }
+
+    const clamped = clamp(parsed, min, max);
+
+    if (this.format === 'rgb') {
+      const next = {
+        ...this.rgbaValue,
+        [channel]: channel === 'a' ? round(clamped, 2) : Math.round(clamped),
+      };
+      this.props.onChange(next);
+      return;
+    }
+
+    if (this.format === 'hsl') {
+      const next = {
+        ...this.hslaValue,
+        [channel]:
+          channel === 's' || channel === 'l'
+            ? round(clamped / 100, 4)
+            : round(clamped, 2),
+      };
+      this.props.onChange(next);
+    }
+  }
+
+  handleChannelBlur() {
+    if (this.state.editingChannel) {
+      this.setState({ editingChannel: null });
     }
   }
 
@@ -69,7 +472,7 @@ class ColorField extends React.Component {
   }
 
   get value() {
-    return this.props.value || '#fff';
+    return this.props.value || DEFAULT_HEX;
   }
 
   get label() {
@@ -84,65 +487,71 @@ class ColorField extends React.Component {
     return this.field.format;
   }
 
+  get hexValue() {
+    if (typeof this.value === 'string') {
+      return this.value;
+    }
+
+    if (this.value && typeof this.value.hex === 'string') {
+      return this.value.hex;
+    }
+
+    return rgbaToHex(normalizeRgba(this.value));
+  }
+
+  get rgbaValue() {
+    return normalizeRgba(this.value);
+  }
+
+  get hslaValue() {
+    return normalizeHsla(this.value);
+  }
+
+  get pickerHsla() {
+    const { h, s, l, a } = this.hslaValue;
+    return {
+      h: round(h),
+      s: round(s * 100),
+      l: round(l * 100),
+      a,
+    };
+  }
+
   get style() {
     let style = '';
     switch (this.format) {
       case 'rgb': {
-        style = `rgba(${this.value.r}, ${this.value.g}, ${this.value.b}, ${this.value.a})`;
-
+        const { r, g, b, a } = this.rgbaValue;
+        style = `rgba(${r}, ${g}, ${b}, ${a})`;
         break;
       }
 
       case 'hex': {
-        style = this.value;
-
+        style = this.hexValue;
         break;
       }
 
       case 'hsl': {
-        style = `hsla(${this.value.h}, ${this.value.s * 100}%, ${this.value.l * 100}%, ${this.value.a})`;
-
+        const { h, s, l, a } = this.hslaValue;
+        style = `hsla(${h}, ${round(s * 100, 2)}%, ${round(l * 100, 2)}%, ${a})`;
         break;
       }
 
       default:
-        if (this.value.hex) {
+        if (this.value && typeof this.value === 'object' && this.value.hex) {
           style = this.value.hex;
+        } else if (typeof this.props.value === 'string') {
+          style = this.props.value;
         }
     }
 
     return { background: style };
   }
-
-  onChange(color) {
-    switch (this.format) {
-      case 'rgb': {
-        color = color.rgb;
-
-        break;
-      }
-
-      case 'hex': {
-        color = color.hex;
-
-        break;
-      }
-
-      case 'hsl': {
-        color = color.hsl;
-
-        break;
-      }
-      // No default
-    }
-
-    return this.props.onChange(color);
-  }
 }
 
 ColorField.propTypes = {
   field: PropTypes.object,
-  value: PropTypes.string,
+  value: PropTypes.oneOfType([PropTypes.string, PropTypes.object]),
   onChange: PropTypes.func,
 };
 
