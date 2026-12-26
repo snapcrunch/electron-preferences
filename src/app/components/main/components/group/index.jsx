@@ -15,106 +15,96 @@ import ListField from './components/fields/list';
 import FileField from './components/fields/file';
 import ButtonField from './components/fields/button';
 import SecretField from './components/fields/secret';
-import HideableComponent from "../../../generic/hideable";
+import HideableComponent from '../../../generic/hideable';
 
 const fieldMap = {
-	directory: DirectoryField,
-	text: TextField,
-	number: TextField,
-	message: MessageField,
-	dropdown: DropdownField,
-	checkbox: CheckboxField,
-	radio: RadioField,
-	slider: SliderField,
-	accelerator: AcceleratorField,
-	color: ColorField,
-	list: ListField,
-	file: FileField,
-	button: ButtonField,
-  secret: SecretField
+  directory: DirectoryField,
+  text: TextField,
+  number: TextField,
+  message: MessageField,
+  dropdown: DropdownField,
+  checkbox: CheckboxField,
+  radio: RadioField,
+  slider: SliderField,
+  accelerator: AcceleratorField,
+  color: ColorField,
+  list: ListField,
+  file: FileField,
+  button: ButtonField,
+  secret: SecretField,
 };
 
 class Group extends React.Component {
-
-	render() {
-
+  render() {
     const { allPreferences } = this;
-    
-		const label = this.label ? <div className="group-label">{ this.label }</div> : null;
 
-		const fields = this.fields.map((field, idx) => {
+    const label = this.label ? (
+      <div className="group-label">{this.label}</div>
+    ) : null;
 
-			const Field = fieldMap[field.type];
-			if (!Field) {
+    const fields = this.fields
+      .map((field, idx) => {
+        const Field = fieldMap[field.type];
+        if (!Field) {
+          return;
+        }
 
-				return;
+        return (
+          <HideableComponent
+            field={field}
+            key={idx}
+            allPreferences={allPreferences}
+          >
+            <Field
+              field={field}
+              key={idx}
+              value={this.preferences[field.key]}
+              onChange={this.onFieldChange.bind(this, field.key)}
+            />
+          </HideableComponent>
+        );
+      })
+      .filter((field) => field);
 
-			}
-
-			return <HideableComponent field={ field } key={ idx } allPreferences={ allPreferences } >
-        <Field field={ field }
-               key={ idx }
-               value={ this.preferences[field.key] }
-               onChange={ this.onFieldChange.bind(this, field.key) }
-        />
-      </HideableComponent>;
-
-		})
-			.filter(field => field);
-
-		return (
-			// eslint-disable-next-line react/prop-types -- Tracked in #229
-			<div className={`group key-${this.props.groupId}`}>
-				{ label }
-				{ fields }
-			</div>
-		);
-
-	}
-
-	get label() {
-
-		return this.group.label;
-
-	}
-
-	get fields() {
-
-		return this.group.fields;
-
-	}
-
-	get group() {
-
-		return this.props.group;
-
-	}
-
-	get preferences() {
-
-		return this.props.preferences;
-
-	}
-  
-  get allPreferences() {
-    
-    // eslint-disable-next-line react/prop-types -- Tracked in #229
-    return this.props.allPreferences;
-    
+    return (
+      // eslint-disable-next-line react/prop-types -- Tracked in #229
+      <div className={`group key-${this.props.groupId}`}>
+        {label}
+        {fields}
+      </div>
+    );
   }
 
-	get onFieldChange() {
+  get label() {
+    return this.group.label;
+  }
 
-		return this.props.onFieldChange;
+  get fields() {
+    return this.group.fields;
+  }
 
-	}
+  get group() {
+    return this.props.group;
+  }
 
+  get preferences() {
+    return this.props.preferences;
+  }
+
+  get allPreferences() {
+    // eslint-disable-next-line react/prop-types -- Tracked in #229
+    return this.props.allPreferences;
+  }
+
+  get onFieldChange() {
+    return this.props.onFieldChange;
+  }
 }
 
 Group.propTypes = {
-	preferences: PropTypes.object,
-	group: PropTypes.object,
-	onFieldChange: PropTypes.func,
+  preferences: PropTypes.object,
+  group: PropTypes.object,
+  onFieldChange: PropTypes.func,
 };
 
 export default Group;

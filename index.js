@@ -2,7 +2,8 @@
 
 const electron = require('electron');
 
-const { app, BrowserWindow, ipcMain, webContents, dialog, safeStorage } = electron;
+const { app, BrowserWindow, ipcMain, webContents, dialog, safeStorage } =
+  electron;
 const path = require('path');
 const url = require('url');
 const fs = require('fs');
@@ -12,548 +13,426 @@ const { EventEmitter2 } = require('eventemitter2');
 const jsonSerializer = require('serialize-javascript'); //also serializes functions etc.
 
 function readJsonFileSync(filePath) {
+  let content = fs.readFileSync(filePath, 'utf8');
+  if (content.charCodeAt(0) === 0xfeff) {
+    content = content.slice(1);
+  }
 
-	let content = fs.readFileSync(filePath, 'utf8');
-	if (content.charCodeAt(0) === 0xFEFF) {
-
-		content = content.slice(1);
-
-	}
-
-	return JSON.parse(content);
-
+  return JSON.parse(content);
 }
 
 async function renameWithRetry(from, to) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fs.promises.rename(from, to);
+    } catch (error) {
+      if (
+        process.platform !== 'win32' ||
+        attempt >= 5 ||
+        !['EPERM', 'EACCES', 'EBUSY'].includes(error.code)
+      ) {
+        throw error;
+      }
 
-	for (let attempt = 0; ; attempt++) {
-
-		try {
-
-			return await fs.promises.rename(from, to);
-
-		} catch (error) {
-
-			if (process.platform !== 'win32' || attempt >= 5 || ![ 'EPERM', 'EACCES', 'EBUSY' ].includes(error.code)) {
-
-				throw error;
-
-			}
-
-			await new Promise(resolve => {
-
-				setTimeout(resolve, 20 * (2 ** attempt));
-
-			});
-
-		}
-
-	}
-
+      await new Promise((resolve) => {
+        setTimeout(resolve, 20 * 2 ** attempt);
+      });
+    }
+  }
 }
 
 class ElectronPreferences extends EventEmitter2 {
-
-	constructor(options = {}) {
-
-		super();
-
-		_.defaultsDeep(options, {
-			config: {
-				debounce: 150,
-			},
-			sections: [],
-			webPreferences: {
-				devTools: false,
-			},
-		});
-
-		this.options = options;
-
-		// Legacy: Set config values
-		if (options.css && !options.config.css) {
-
-			console.warn("DEPRECATED: css option has been deprecated and will be removed in a future version. It now lives under config.css.");
-			this.options.config.css = options.css;
-
-		}
-
-		if (options.dataStore && !options.config.dataStore) {
-
-			console.warn("DEPRECATED: dataStore option has been deprecated and will be removed in a future version. It now lives under config.dataStore.");
-			this.options.config.dataStore = options.dataStore;
-
-		}
-
-		for (const [ sectionIdx, section ] of options.sections.entries()) {
-
-			_.defaultsDeep(section, {
-				form: {
-					groups: [],
-				},
-			});
-			section.form.groups = section.form.groups.map((group, groupIdx) => {
-
-				group.id = 'group' + sectionIdx + groupIdx;
-
-				return group;
-
-			});
-
-		}
-
-		if (!this.dataStore) {
-
-			throw new Error('The \'dataStore\' option is required.');
-
-		}
-
-		// Load preferences file if exists
-		try {
-
-			if (fs.existsSync(this.dataStore)) {
-
-				this.preferences = readJsonFileSync(this.dataStore);
-
-			}
-
-		} catch (error) {
-
-			console.error(`Datastore error - ${error}`);
-			this.preferences = null;
-
-		}
-
-		if (this.preferences) {
-
-			// Set default preference values
-			for (const prefDefault of _.keys(this.defaults)) {
-
-				// PrefDefault is a group key
-
-				if ((prefDefault in this.preferences)) {
-
-					// Merge preferences with defaults (in case new preference was added, set it's default)
-					this.preferences[prefDefault] = { ...this.defaults[prefDefault], ...this.preferences[prefDefault] };
-
-				} else {
-
-					// If group doesn't exist, copy all group defaults
-					this.preferences[prefDefault] = this.defaults[prefDefault];
-
-				}
-
-			}
-
-		} else {
-
-			this.preferences = this.defaults;
-
-		}
-
-		if (_.isFunction(options.onLoad)) {
-
-			this.preferences = options.onLoad(this.preferences);
-
-		}
-
-		this._writeQueue = Promise.resolve();
-		this._saveInBackground();
-
-		ipcMain.on('showPreferences', (_, section) => {
-
-			this.show(section);
-
-		});
-
-		ipcMain.on('closePreferences', _ => {
-
-			this.close();
-
-		});
-
-		ipcMain.on('getConfig', event => {
-
-			event.returnValue = this.options.config;
-
-		});
-
-		ipcMain.on('getSections', event => {
-			
-			event.returnValue = jsonSerializer(this.options.sections);
-
-		});
-
-		ipcMain.on('restoreDefaults', _ => {
-
-			this.preferences = this.defaults;
-			this._saveInBackground();
-			this.broadcast();
-
-		});
-
-		ipcMain.on('getDefaults', event => {
-
-			event.returnValue = this.defaults;
-
-		});
-
-		ipcMain.on('getPreferences', event => {
-
-			event.returnValue = this.preferences;
-
-		});
-
-		ipcMain.on('setPreferences', (event, value) => {
-
-			this.preferences = value;
-			this._saveInBackground();
-			this.broadcast();
-			this.emit('save', Object.freeze(_.cloneDeep(this.preferences)));
-			event.returnValue = null;
-
-		});
-
-		ipcMain.on('showOpenDialog', (event, dialogOptions) => {
-
-			event.returnValue = dialog.showOpenDialogSync(dialogOptions);
-
-		});
-
-		ipcMain.on('sendButtonClick', (_, message) => {
-
-			// Main process
-			this.emit('click', message);
-
-		});
-
-		ipcMain.on('resetToDefaults', _ => {
-
-			this.resetToDefaults();
-
-		});
+  constructor(options = {}) {
+    super();
+
+    _.defaultsDeep(options, {
+      config: {
+        debounce: 150,
+      },
+      sections: [],
+      webPreferences: {
+        devTools: false,
+      },
+    });
+
+    this.options = options;
+
+    // Legacy: Set config values
+    if (options.css && !options.config.css) {
+      console.warn(
+        'DEPRECATED: css option has been deprecated and will be removed in a future version. It now lives under config.css.'
+      );
+      this.options.config.css = options.css;
+    }
+
+    if (options.dataStore && !options.config.dataStore) {
+      console.warn(
+        'DEPRECATED: dataStore option has been deprecated and will be removed in a future version. It now lives under config.dataStore.'
+      );
+      this.options.config.dataStore = options.dataStore;
+    }
+
+    for (const [sectionIdx, section] of options.sections.entries()) {
+      _.defaultsDeep(section, {
+        form: {
+          groups: [],
+        },
+      });
+      section.form.groups = section.form.groups.map((group, groupIdx) => {
+        group.id = 'group' + sectionIdx + groupIdx;
+
+        return group;
+      });
+    }
+
+    if (!this.dataStore) {
+      throw new Error("The 'dataStore' option is required.");
+    }
+
+    // Load preferences file if exists
+    try {
+      if (fs.existsSync(this.dataStore)) {
+        this.preferences = readJsonFileSync(this.dataStore);
+      }
+    } catch (error) {
+      console.error(`Datastore error - ${error}`);
+      this.preferences = null;
+    }
+
+    if (this.preferences) {
+      // Set default preference values
+      for (const prefDefault of _.keys(this.defaults)) {
+        // PrefDefault is a group key
+
+        if (prefDefault in this.preferences) {
+          // Merge preferences with defaults (in case new preference was added, set it's default)
+          this.preferences[prefDefault] = {
+            ...this.defaults[prefDefault],
+            ...this.preferences[prefDefault],
+          };
+        } else {
+          // If group doesn't exist, copy all group defaults
+          this.preferences[prefDefault] = this.defaults[prefDefault];
+        }
+      }
+    } else {
+      this.preferences = this.defaults;
+    }
+
+    if (_.isFunction(options.onLoad)) {
+      this.preferences = options.onLoad(this.preferences);
+    }
+
+    this._writeQueue = Promise.resolve();
+    this._saveInBackground();
+
+    ipcMain.on('showPreferences', (_, section) => {
+      this.show(section);
+    });
+
+    ipcMain.on('closePreferences', (_) => {
+      this.close();
+    });
+
+    ipcMain.on('getConfig', (event) => {
+      event.returnValue = this.options.config;
+    });
+
+    ipcMain.on('getSections', (event) => {
+      event.returnValue = jsonSerializer(this.options.sections);
+    });
+
+    ipcMain.on('restoreDefaults', (_) => {
+      this.preferences = this.defaults;
+      this._saveInBackground();
+      this.broadcast();
+    });
+
+    ipcMain.on('getDefaults', (event) => {
+      event.returnValue = this.defaults;
+    });
+
+    ipcMain.on('getPreferences', (event) => {
+      event.returnValue = this.preferences;
+    });
+
+    ipcMain.on('setPreferences', (event, value) => {
+      this.preferences = value;
+      this._saveInBackground();
+      this.broadcast();
+      this.emit('save', Object.freeze(_.cloneDeep(this.preferences)));
+      event.returnValue = null;
+    });
+
+    ipcMain.on('showOpenDialog', (event, dialogOptions) => {
+      event.returnValue = dialog.showOpenDialogSync(dialogOptions);
+    });
+
+    ipcMain.on('sendButtonClick', (_, message) => {
+      // Main process
+      this.emit('click', message);
+    });
+
+    ipcMain.on('resetToDefaults', (_) => {
+      this.resetToDefaults();
+    });
 
     ipcMain.on('encrypt', (event, secret) => {
-      
       if (!safeStorage.isEncryptionAvailable()) {
-        
-        console.warn("Cannot encrypt secret as electron's safeStorage isn't available");
-        event.returnValue = "";
+        console.warn(
+          "Cannot encrypt secret as electron's safeStorage isn't available"
+        );
+        event.returnValue = '';
         return;
-        
       }
-      
+
       event.returnValue = safeStorage.encryptString(secret).toString('base64');
-      
     });
 
     ipcMain.on('decrypt', (event, encryptedSecret) => {
-      
       if (!safeStorage.isEncryptionAvailable()) {
-        
-        console.warn("Cannot decrypt encrypted secret as electron's safeStorage isn't available");
-        event.returnValue = "";
+        console.warn(
+          "Cannot decrypt encrypted secret as electron's safeStorage isn't available"
+        );
+        event.returnValue = '';
         return;
-        
       }
-      
+
       const encryptedBuffer = Buffer.from(encryptedSecret, 'base64');
       event.returnValue = safeStorage.decryptString(encryptedBuffer);
-      
     });
-    
-		if (_.isFunction(options.afterLoad)) {
 
-			options.afterLoad(this);
-
-		}
-
-	}
-
-	get dataStore() {
-
-		return this.options.config.dataStore;
-
-	}
-
-	get browserWindowOverrides() {
-
-		return this.options.browserWindowOverrides;
-
-	}
-
-	get config() {
-
-		return this.options.config;
-
-	}
-
-	get defaults() {
-
-		return _.cloneDeep(this.options.defaults || {});
-
-	}
-
-	get preferences() {
-
-		return this._preferences;
-
-	}
-
-	set preferences(value) {
-
-		this._preferences = value;
-
-	}
-
-	_saveInBackground() {
-
-		this.save().catch(error => {
-
-			console.error(`Error saving preferences to ${this.dataStore}: ${error}`);
-
-		});
-
-	}
-
-	save() {
-
-		const { dataStore } = this;
-		let json;
-
-		try {
-
-			const serialized = JSON.stringify(this.preferences, null, 4);
-			if (serialized === undefined) {
-
-				return Promise.reject(new TypeError('Expected preferences data to serialize.'));
-
-			}
-
-			json = `${serialized}\n`;
-
-		} catch (error) {
-
-			return Promise.reject(error);
-
-		}
-
-		const writeOperation = async () => {
-
-			const target = await fs.promises.realpath(dataStore).catch(() => dataStore);
-			const dir = path.dirname(target);
-			await fs.promises.mkdir(dir, { recursive: true });
-
-			let mode;
-			try {
-
-				({ mode } = await fs.promises.stat(target));
-
-			} catch {}
-
-			const tmpFile = path.join(
-				dir,
-				`.${path.basename(target)}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`,
-			);
-
-			let handle;
-			try {
-
-				handle = await fs.promises.open(tmpFile, 'w', mode);
-				await handle.writeFile(json, 'utf8');
-				await handle.sync();
-				await handle.close();
-				handle = undefined;
-
-				if (mode !== undefined) {
-
-					await fs.promises.chmod(tmpFile, mode);
-
-				}
-
-				await renameWithRetry(tmpFile, target);
-
-			} catch (error) {
-
-				if (handle) {
-
-					await handle.close().catch(() => {});
-
-				}
-
-				await fs.promises.unlink(tmpFile).catch(() => {});
-				throw error;
-
-			}
-
-		};
-
-		const currentWrite = (this._writeQueue || Promise.resolve()).then(writeOperation, writeOperation);
-		this._writeQueue = currentWrite.catch(() => {});
-
-		return currentWrite;
-
-	}
-
-	value(key, value) {
-
-		// Place the key/value pair(s) into this.preferences var
-		if (_.isArray(key)) {
-
-			key.forEach(({ key, value }) => {
-
-				_.set(this.preferences, key, value);
-
-			});
-			this._saveInBackground();
-			this.broadcast();
-
-		} else if (!_.isUndefined(key) && !_.isUndefined(value)) {
-
-			_.set(this.preferences, key, value);
-			this._saveInBackground();
-			this.broadcast();
-
-		} else if (_.isUndefined(value)) {
-
-			// Value is undefined
-			return _.cloneDeep(_.get(this.preferences, key));
-
-		} else {
-
-			// Key is undefined
-			return _.cloneDeep(this.preferences);
-
-		}
-
-	}
-
-	broadcast() {
-
-		for (const wc of webContents.getAllWebContents()) {
-
-			wc.send('preferencesUpdated', this.preferences);
-
-		}
-
-	}
-
-	getBrowserWindowOptions() {
-
-		let browserWindowOptions = {
-			title: 'Preferences',
-			width: 800,
-			maxWidth: 800,
-			height: 600,
-			maxHeight: 600,
-			resizable: false,
-			acceptFirstMouse: true,
-			maximizable: false,
-			backgroundColor: '#E7E7E7',
-			show: false,
-			webPreferences: this.options.webPreferences,
-		};
-
-		const defaultWebPreferences = {
-			nodeIntegration: false,
-			enableRemoteModule: false,
-			preload: path.join(__dirname, './preload.js'),
-			devTools: this.options.debug,
-		};
-
-		const unOverridableWebPreferences = {
-			contextIsolation: true,
-			devTools: this.options.debug ? true : undefined,
-		};
-
-		// User provided `browserWindow`, we load those
-		if (this.options.browserWindowOverrides) {
-
-			browserWindowOptions = Object.assign(browserWindowOptions, this.options.browserWindowOverrides);
-
-		}
-
-		// Object.assign is shallow, let's process browserWindow.webPreferences
-		browserWindowOptions.webPreferences = Object.assign(defaultWebPreferences, browserWindowOptions.webPreferences, unOverridableWebPreferences);
-
-		return browserWindowOptions;
-
-	}
-
-	show(section) {
-    
-    if (typeof(section) !== 'undefined') {
-
-      const sectionIds = this.options.sections.map(section => section.id);
-      if (!sectionIds.includes(section)) {
-
-        console.warn(`Could not find a section with id '${section}'. Ignoring the parameter`);
-        section = undefined;
-
+    if (_.isFunction(options.afterLoad)) {
+      options.afterLoad(this);
+    }
+  }
+
+  get dataStore() {
+    return this.options.config.dataStore;
+  }
+
+  get browserWindowOverrides() {
+    return this.options.browserWindowOverrides;
+  }
+
+  get config() {
+    return this.options.config;
+  }
+
+  get defaults() {
+    return _.cloneDeep(this.options.defaults || {});
+  }
+
+  get preferences() {
+    return this._preferences;
+  }
+
+  set preferences(value) {
+    this._preferences = value;
+  }
+
+  _saveInBackground() {
+    this.save().catch((error) => {
+      console.error(`Error saving preferences to ${this.dataStore}: ${error}`);
+    });
+  }
+
+  save() {
+    const { dataStore } = this;
+    let json;
+
+    try {
+      const serialized = JSON.stringify(this.preferences, null, 4);
+      if (serialized === undefined) {
+        return Promise.reject(
+          new TypeError('Expected preferences data to serialize.')
+        );
       }
-      
+
+      json = `${serialized}\n`;
+    } catch (error) {
+      return Promise.reject(error);
     }
 
-		if (this.prefsWindow) {
+    const writeOperation = async () => {
+      const target = await fs.promises
+        .realpath(dataStore)
+        .catch(() => dataStore);
+      const dir = path.dirname(target);
+      await fs.promises.mkdir(dir, { recursive: true });
 
-			this.prefsWindow.focus();
+      let mode;
+      try {
+        ({ mode } = await fs.promises.stat(target));
+      } catch {}
 
-			if (this.options.debug) {
+      const tmpFile = path.join(
+        dir,
+        `.${path.basename(target)}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`
+      );
 
-				this.prefsWindow.webContents.openDevTools();
+      let handle;
+      try {
+        handle = await fs.promises.open(tmpFile, 'w', mode);
+        await handle.writeFile(json, 'utf8');
+        await handle.sync();
+        await handle.close();
+        handle = undefined;
 
-			}
+        if (mode !== undefined) {
+          await fs.promises.chmod(tmpFile, mode);
+        }
+
+        await renameWithRetry(tmpFile, target);
+      } catch (error) {
+        if (handle) {
+          await handle.close().catch(() => {});
+        }
+
+        await fs.promises.unlink(tmpFile).catch(() => {});
+        throw error;
+      }
+    };
+
+    const currentWrite = (this._writeQueue || Promise.resolve()).then(
+      writeOperation,
+      writeOperation
+    );
+    this._writeQueue = currentWrite.catch(() => {});
+
+    return currentWrite;
+  }
+
+  value(key, value) {
+    // Place the key/value pair(s) into this.preferences var
+    if (_.isArray(key)) {
+      key.forEach(({ key, value }) => {
+        _.set(this.preferences, key, value);
+      });
+      this._saveInBackground();
+      this.broadcast();
+    } else if (!_.isUndefined(key) && !_.isUndefined(value)) {
+      _.set(this.preferences, key, value);
+      this._saveInBackground();
+      this.broadcast();
+    } else if (_.isUndefined(value)) {
+      // Value is undefined
+      return _.cloneDeep(_.get(this.preferences, key));
+    } else {
+      // Key is undefined
+      return _.cloneDeep(this.preferences);
+    }
+  }
+
+  broadcast() {
+    for (const wc of webContents.getAllWebContents()) {
+      wc.send('preferencesUpdated', this.preferences);
+    }
+  }
+
+  getBrowserWindowOptions() {
+    let browserWindowOptions = {
+      title: 'Preferences',
+      width: 800,
+      maxWidth: 800,
+      height: 600,
+      maxHeight: 600,
+      resizable: false,
+      acceptFirstMouse: true,
+      maximizable: false,
+      backgroundColor: '#E7E7E7',
+      show: false,
+      webPreferences: this.options.webPreferences,
+    };
+
+    const defaultWebPreferences = {
+      nodeIntegration: false,
+      enableRemoteModule: false,
+      preload: path.join(__dirname, './preload.js'),
+      devTools: this.options.debug,
+    };
+
+    const unOverridableWebPreferences = {
+      contextIsolation: true,
+      devTools: this.options.debug ? true : undefined,
+    };
+
+    // User provided `browserWindow`, we load those
+    if (this.options.browserWindowOverrides) {
+      browserWindowOptions = Object.assign(
+        browserWindowOptions,
+        this.options.browserWindowOverrides
+      );
+    }
+
+    // Object.assign is shallow, let's process browserWindow.webPreferences
+    browserWindowOptions.webPreferences = Object.assign(
+      defaultWebPreferences,
+      browserWindowOptions.webPreferences,
+      unOverridableWebPreferences
+    );
+
+    return browserWindowOptions;
+  }
+
+  show(section) {
+    if (typeof section !== 'undefined') {
+      const sectionIds = this.options.sections.map((section) => section.id);
+      if (!sectionIds.includes(section)) {
+        console.warn(
+          `Could not find a section with id '${section}'. Ignoring the parameter`
+        );
+        section = undefined;
+      }
+    }
+
+    if (this.prefsWindow) {
+      this.prefsWindow.focus();
+
+      if (this.options.debug) {
+        this.prefsWindow.webContents.openDevTools();
+      }
 
       if (section) {
-          this.prefsWindow.webContents.executeJavaScript(` \
+        this.prefsWindow.webContents.executeJavaScript(` \
               document.getElementById("tab-${section}").click() \
               ;0
             `); // ";0" is needed so nothing is returned (especially not an non-cloneable IPC object) by JS.
       }
 
-			return this.prefsWindow;
+      return this.prefsWindow;
+    }
 
-		}
+    this.prefsWindow = new BrowserWindow(this.getBrowserWindowOptions());
 
-		this.prefsWindow = new BrowserWindow(this.getBrowserWindowOptions());
+    if (this.options.menuBar) {
+      this.prefsWindow.setMenu(this.options.menuBar);
+    } else {
+      this.prefsWindow.removeMenu();
+    }
 
-		if (this.options.menuBar) {
+    this.prefsWindow.loadURL(
+      url.format({
+        pathname: path.join(__dirname, 'build/index.html'),
+        protocol: 'file:',
+        slashes: true,
+      })
+    );
 
-			this.prefsWindow.setMenu(this.options.menuBar);
+    this.prefsWindow.once('ready-to-show', () => {
+      // Show: false by default, then show when ready to prevent page "flicker"
+      this.prefsWindow.show();
+    });
 
-		} else {
+    this.prefsWindow.webContents.on('dom-ready', async () => {
+      // Load custom css file
+      const cssFile = this.config.css;
+      if (cssFile) {
+        const file = path.join(app.getAppPath(), cssFile).replace(/\\/g, '/'); // Make sure it also works in Windows
 
-			this.prefsWindow.removeMenu();
-
-		}
-
-		this.prefsWindow.loadURL(url.format({
-			pathname: path.join(__dirname, 'build/index.html'),
-			protocol: 'file:',
-			slashes: true,
-		}));
-
-		this.prefsWindow.once('ready-to-show', () => {
-
-			// Show: false by default, then show when ready to prevent page "flicker"
-			this.prefsWindow.show();
-
-		});
-
-		this.prefsWindow.webContents.on('dom-ready', async () => {
-
-			// Load custom css file
-			const cssFile = this.config.css;
-			if (cssFile) {
-
-				const file = path.join(app.getAppPath(), cssFile)
-					.replace(/\\/g, '/'); // Make sure it also works in Windows
-
-				try {
-
-					if (await fs.promises.stat(file)) {
-
-						await this.prefsWindow.webContents.executeJavaScript(` \
+        try {
+          if (await fs.promises.stat(file)) {
+            await this.prefsWindow.webContents.executeJavaScript(` \
 					  		var f = document.createElement("link"); \
 					  		f.rel = "stylesheet"; \
 					  		f.type = "text/css"; \
@@ -561,86 +440,62 @@ class ElectronPreferences extends EventEmitter2 {
 					  		document.getElementsByTagName("head")[0].appendChild(f) \
 					  		;0
 					  	`); // ";0" is needed so nothing is returned (especially not an non-cloneable IPC object) by JS.
+          }
+        } catch (error) {
+          console.error(`Could not load css file ${file}: ${error}`);
+        }
+      }
 
-					}
-
-				} catch (error) {
-
-					console.error(`Could not load css file ${file}: ${error}`);
-
-				}
-
-			}
-      
       if (section) {
-        
         try {
-
           await this.prefsWindow.webContents.executeJavaScript(` \
 					  		document.getElementById("tab-${section}").click() \
 					  		;0
 					  	`); // ";0" is needed so nothing is returned (especially not an non-cloneable IPC object) by JS.
-          
         } catch (error) {
-          
-          console.error(`Could not open the requested section ${section}: ${error}`);
-          
+          console.error(
+            `Could not open the requested section ${section}: ${error}`
+          );
         }
-        
       }
+    });
 
-		});
+    this.prefsWindow.on('closed', () => {
+      this.prefsWindow = null;
+    });
 
-		this.prefsWindow.on('closed', () => {
-
-			this.prefsWindow = null;
-
-		});
-
-		if (this.options.debug) {
-
-			this.prefsWindow.webContents.openDevTools();
-
-		}
-
-		return this.prefsWindow;
-
-	}
-
-	close() {
-
-		if (!this.prefsWindow) {
-
-			return;
-
-		}
-
-		this.prefsWindow.close();
-
-	}
-
-	resetToDefaults() {
-
-		this._preferences = this.defaults;
-		this._saveInBackground();
-		this.broadcast();
-
-	}
-  
-  decrypt(encryptedSecretString) {
-    
-    if (!safeStorage.isEncryptionAvailable()) {
-      
-      throw new Error("Cannot decrypt as electron's safeStorage isn't available yet");
-      
+    if (this.options.debug) {
+      this.prefsWindow.webContents.openDevTools();
     }
-    
-    const encryptedSecret = Buffer.from(encryptedSecretString, 'base64');
-    
-    return safeStorage.decryptString(encryptedSecret);
-    
+
+    return this.prefsWindow;
   }
 
+  close() {
+    if (!this.prefsWindow) {
+      return;
+    }
+
+    this.prefsWindow.close();
+  }
+
+  resetToDefaults() {
+    this._preferences = this.defaults;
+    this._saveInBackground();
+    this.broadcast();
+  }
+
+  decrypt(encryptedSecretString) {
+    if (!safeStorage.isEncryptionAvailable()) {
+      throw new Error(
+        "Cannot decrypt as electron's safeStorage isn't available yet"
+      );
+    }
+
+    const encryptedSecret = Buffer.from(encryptedSecretString, 'base64');
+
+    return safeStorage.decryptString(encryptedSecret);
+  }
 }
 
 module.exports = ElectronPreferences;

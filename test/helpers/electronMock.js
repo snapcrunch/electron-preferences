@@ -5,188 +5,160 @@ import { vi } from 'vitest';
 const require = createRequire(import.meta.url);
 
 export function installElectronMock(electronMock) {
-
-	const electronPath = require.resolve('electron');
-	require.cache[electronPath] = {
-		id: electronPath,
-		filename: electronPath,
-		loaded: true,
-		exports: electronMock,
-	};
-
+  const electronPath = require.resolve('electron');
+  require.cache[electronPath] = {
+    id: electronPath,
+    filename: electronPath,
+    loaded: true,
+    exports: electronMock,
+  };
 }
 
 export function createElectronMock() {
+  const ipcMainEmitter = new EventEmitter();
+  const ipcRendererEmitter = new EventEmitter();
+  const browserWindowInstances = [];
+  const exposedApis = {};
+  let allWebContents = [];
 
-	const ipcMainEmitter = new EventEmitter();
-	const ipcRendererEmitter = new EventEmitter();
-	const browserWindowInstances = [];
-	const exposedApis = {};
-	let allWebContents = [];
+  class MockWebContents extends EventEmitter {
+    constructor() {
+      super();
+      this.openDevTools = vi.fn();
+      this.executeJavaScript = vi.fn().mockResolvedValue(0);
+      this.send = vi.fn();
+    }
+  }
 
-	class MockWebContents extends EventEmitter {
+  class MockBrowserWindow extends EventEmitter {
+    constructor(options) {
+      super();
+      this.options = options;
+      this.webContents = new MockWebContents();
+      this.setMenu = vi.fn();
+      this.removeMenu = vi.fn();
+      this.loadURL = vi.fn();
+      this.show = vi.fn();
+      this.focus = vi.fn();
+      this.close = vi.fn(() => {
+        this.emit('closed');
+      });
 
-		constructor() {
+      browserWindowInstances.push(this);
+    }
+  }
 
-			super();
-			this.openDevTools = vi.fn();
-			this.executeJavaScript = vi.fn().mockResolvedValue(0);
-			this.send = vi.fn();
+  const BrowserWindow = vi.fn(function (options) {
+    return new MockBrowserWindow(options);
+  });
 
-		}
+  const app = {
+    getAppPath: vi.fn(() => '/mock/app'),
+  };
 
-	}
+  const ipcMain = {
+    on: vi.fn((channel, listener) => {
+      ipcMainEmitter.on(channel, listener);
+    }),
+    removeAllListeners: vi.fn((channel) => {
+      ipcMainEmitter.removeAllListeners(channel);
+    }),
+    emitSync(channel, ...args) {
+      const event = { returnValue: undefined };
+      ipcMainEmitter.emit(channel, event, ...args);
 
-	class MockBrowserWindow extends EventEmitter {
+      return event.returnValue;
+    },
+    emitAsync(channel, ...args) {
+      const event = { returnValue: undefined };
+      ipcMainEmitter.emit(channel, event, ...args);
 
-		constructor(options) {
+      return event;
+    },
+    listenerCount(channel) {
+      return ipcMainEmitter.listenerCount(channel);
+    },
+  };
 
-			super();
-			this.options = options;
-			this.webContents = new MockWebContents();
-			this.setMenu = vi.fn();
-			this.removeMenu = vi.fn();
-			this.loadURL = vi.fn();
-			this.show = vi.fn();
-			this.focus = vi.fn();
-			this.close = vi.fn(() => {
+  const ipcRenderer = {
+    send: vi.fn(),
+    sendSync: vi.fn(),
+    on: vi.fn((channel, listener) => {
+      ipcRendererEmitter.on(channel, listener);
+    }),
+    emitFromMain(channel, ...args) {
+      ipcRendererEmitter.emit(channel, {}, ...args);
+    },
+  };
 
-				this.emit('closed');
+  const contextBridge = {
+    exposeInMainWorld: vi.fn((key, api) => {
+      exposedApis[key] = api;
+    }),
+  };
 
-			});
+  const webContents = {
+    getAllWebContents: vi.fn(() => allWebContents),
+    setAllWebContents(list) {
+      allWebContents = list;
+    },
+  };
 
-			browserWindowInstances.push(this);
+  const dialog = {
+    showOpenDialogSync: vi.fn(),
+  };
 
-		}
+  const safeStorage = {
+    isEncryptionAvailable: vi.fn(() => true),
+    encryptString: vi.fn((value) => Buffer.from(`encrypted:${value}`, 'utf8')),
+    decryptString: vi.fn((buf) =>
+      buf.toString('utf8').replace(/^encrypted:/, '')
+    ),
+  };
 
-	}
+  function reset() {
+    ipcMainEmitter.removeAllListeners();
+    ipcRendererEmitter.removeAllListeners();
+    browserWindowInstances.length = 0;
+    allWebContents = [];
+    for (const key of Object.keys(exposedApis)) {
+      delete exposedApis[key];
+    }
 
-	const BrowserWindow = vi.fn(function (options) {
+    BrowserWindow.mockClear();
+    app.getAppPath.mockReset().mockReturnValue('/mock/app');
+    ipcMain.on.mockClear();
+    ipcMain.removeAllListeners.mockClear();
+    ipcRenderer.send.mockReset();
+    ipcRenderer.sendSync.mockReset();
+    ipcRenderer.on.mockClear();
+    contextBridge.exposeInMainWorld.mockClear();
+    webContents.getAllWebContents
+      .mockReset()
+      .mockImplementation(() => allWebContents);
+    dialog.showOpenDialogSync.mockReset();
+    safeStorage.isEncryptionAvailable.mockReset().mockReturnValue(true);
+    safeStorage.encryptString
+      .mockReset()
+      .mockImplementation((value) => Buffer.from(`encrypted:${value}`, 'utf8'));
+    safeStorage.decryptString
+      .mockReset()
+      .mockImplementation((buf) =>
+        buf.toString('utf8').replace(/^encrypted:/, '')
+      );
+  }
 
-		return new MockBrowserWindow(options);
-
-	});
-
-	const app = {
-		getAppPath: vi.fn(() => '/mock/app'),
-	};
-
-	const ipcMain = {
-		on: vi.fn((channel, listener) => {
-
-			ipcMainEmitter.on(channel, listener);
-
-		}),
-		removeAllListeners: vi.fn(channel => {
-
-			ipcMainEmitter.removeAllListeners(channel);
-
-		}),
-		emitSync(channel, ...args) {
-
-			const event = { returnValue: undefined };
-			ipcMainEmitter.emit(channel, event, ...args);
-
-			return event.returnValue;
-
-		},
-		emitAsync(channel, ...args) {
-
-			const event = { returnValue: undefined };
-			ipcMainEmitter.emit(channel, event, ...args);
-
-			return event;
-
-		},
-		listenerCount(channel) {
-
-			return ipcMainEmitter.listenerCount(channel);
-
-		},
-	};
-
-	const ipcRenderer = {
-		send: vi.fn(),
-		sendSync: vi.fn(),
-		on: vi.fn((channel, listener) => {
-
-			ipcRendererEmitter.on(channel, listener);
-
-		}),
-		emitFromMain(channel, ...args) {
-
-			ipcRendererEmitter.emit(channel, {}, ...args);
-
-		},
-	};
-
-	const contextBridge = {
-		exposeInMainWorld: vi.fn((key, api) => {
-
-			exposedApis[key] = api;
-
-		}),
-	};
-
-	const webContents = {
-		getAllWebContents: vi.fn(() => allWebContents),
-		setAllWebContents(list) {
-
-			allWebContents = list;
-
-		},
-	};
-
-	const dialog = {
-		showOpenDialogSync: vi.fn(),
-	};
-
-	const safeStorage = {
-		isEncryptionAvailable: vi.fn(() => true),
-		encryptString: vi.fn(value => Buffer.from(`encrypted:${value}`, 'utf8')),
-		decryptString: vi.fn(buf => buf.toString('utf8').replace(/^encrypted:/, '')),
-	};
-
-	function reset() {
-
-		ipcMainEmitter.removeAllListeners();
-		ipcRendererEmitter.removeAllListeners();
-		browserWindowInstances.length = 0;
-		allWebContents = [];
-		for (const key of Object.keys(exposedApis)) {
-
-			delete exposedApis[key];
-
-		}
-
-		BrowserWindow.mockClear();
-		app.getAppPath.mockReset().mockReturnValue('/mock/app');
-		ipcMain.on.mockClear();
-		ipcMain.removeAllListeners.mockClear();
-		ipcRenderer.send.mockReset();
-		ipcRenderer.sendSync.mockReset();
-		ipcRenderer.on.mockClear();
-		contextBridge.exposeInMainWorld.mockClear();
-		webContents.getAllWebContents.mockReset().mockImplementation(() => allWebContents);
-		dialog.showOpenDialogSync.mockReset();
-		safeStorage.isEncryptionAvailable.mockReset().mockReturnValue(true);
-		safeStorage.encryptString.mockReset().mockImplementation(value => Buffer.from(`encrypted:${value}`, 'utf8'));
-		safeStorage.decryptString.mockReset().mockImplementation(buf => buf.toString('utf8').replace(/^encrypted:/, ''));
-
-	}
-
-	return {
-		app,
-		BrowserWindow,
-		ipcMain,
-		ipcRenderer,
-		contextBridge,
-		webContents,
-		dialog,
-		safeStorage,
-		browserWindowInstances,
-		exposedApis,
-		reset,
-	};
-
+  return {
+    app,
+    BrowserWindow,
+    ipcMain,
+    ipcRenderer,
+    contextBridge,
+    webContents,
+    dialog,
+    safeStorage,
+    browserWindowInstances,
+    exposedApis,
+    reset,
+  };
 }
