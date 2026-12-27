@@ -18,7 +18,18 @@ class HideableComponent extends React.Component {
   }
 
   get isHidden() {
-    const { allPreferences } = this.props;
+    const { allPreferences, hiddenMap } = this.props;
+    if (
+      typeof this.field?._hideFunctionId === 'string' &&
+      hiddenMap &&
+      Object.prototype.hasOwnProperty.call(
+        hiddenMap,
+        this.field._hideFunctionId
+      )
+    ) {
+      return Boolean(hiddenMap[this.field._hideFunctionId]);
+    }
+
     try {
       return (
         typeof this.field.hideFunction !== 'undefined' &&
@@ -41,6 +52,7 @@ class HideableComponent extends React.Component {
 HideableComponent.propTypes = {
   field: PropTypes.object,
   allPreferences: PropTypes.object,
+  hiddenMap: PropTypes.object,
 };
 
 export default HideableComponent;

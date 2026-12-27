@@ -22,12 +22,18 @@ class Main extends React.Component {
     const { preferences, section, onFieldChange } = this;
 
     const groups = this.form.groups.map((group, idx) => (
-      <HideableComponent key={idx} field={group} allPreferences={preferences}>
+      <HideableComponent
+        key={idx}
+        field={group}
+        allPreferences={preferences}
+        hiddenMap={this.props.hiddenMap}
+      >
         <Group
           groupId={section.id}
           group={group}
           preferences={preferences[section.id]}
           allPreferences={preferences}
+          hiddenMap={this.props.hiddenMap}
           onFieldChange={onFieldChange.bind(this)}
         />
       </HideableComponent>
@@ -72,6 +78,7 @@ Main.propTypes = {
   preferences: PropTypes.object,
   activeSection: PropTypes.string,
   onFieldChange: PropTypes.func,
+  hiddenMap: PropTypes.object,
 };
 
 export default Main;

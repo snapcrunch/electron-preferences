@@ -1,6 +1,5 @@
 import { createRequire } from 'module';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import serialize from 'serialize-javascript';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   createElectronMock,
   installElectronMock,
@@ -22,6 +21,10 @@ describe('preload bridge (preload.js)', () => {
     api = electronMock.exposedApis.api;
   });
 
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it('exposes the expected window.api surface via contextBridge', () => {
     expect(electronMock.contextBridge.exposeInMainWorld).toHaveBeenCalledWith(
       'api',
@@ -29,36 +32,47 @@ describe('preload bridge (preload.js)', () => {
     );
     expect(Object.keys(api).sort()).toEqual([
       'encrypt',
+      'evaluateHideFunctions',
       'getConfig',
       'getDefaults',
       'getPreferences',
       'getSections',
       'onPreferencesUpdated',
+      'onSelectSection',
       'sendButtonClick',
       'setPreferences',
       'showOpenDialog',
     ]);
   });
 
-  it('deserializes sections including hideFunction callbacks in getSections()', () => {
-    const serialized = serialize([
+  it('returns plain sections from getSections() without calling eval and forwards evaluateHideFunctions()', () => {
+    const evalSpy = vi.spyOn(globalThis, 'eval');
+    const plainSections = [
       {
         id: 'advanced',
         label: 'Advanced',
-        hideFunction: (prefs) => Boolean(prefs.hideAdvanced),
+        _hideFunctionId: 'section:0',
       },
-    ]);
-    electronMock.ipcRenderer.sendSync.mockReturnValue(serialized);
+    ];
+    electronMock.ipcRenderer.sendSync
+      .mockReturnValueOnce(plainSections)
+      .mockReturnValueOnce({ 'section:0': true });
 
     const sections = api.getSections();
-    expect(electronMock.ipcRenderer.sendSync).toHaveBeenCalledWith(
+    expect(electronMock.ipcRenderer.sendSync).toHaveBeenNthCalledWith(
+      1,
       'getSections'
     );
-    expect(sections).toHaveLength(1);
-    expect(sections[0].id).toBe('advanced');
-    expect(typeof sections[0].hideFunction).toBe('function');
-    expect(sections[0].hideFunction({ hideAdvanced: true })).toBe(true);
-    expect(sections[0].hideFunction({ hideAdvanced: false })).toBe(false);
+    expect(sections).toEqual(plainSections);
+    expect(evalSpy).not.toHaveBeenCalled();
+
+    const hiddenMap = api.evaluateHideFunctions({ hideAdvanced: true });
+    expect(electronMock.ipcRenderer.sendSync).toHaveBeenNthCalledWith(
+      2,
+      'evaluateHideFunctions',
+      { hideAdvanced: true }
+    );
+    expect(hiddenMap).toEqual({ 'section:0': true });
   });
 
   it('forwards sync and async IPC methods to the expected channels', () => {
@@ -123,5 +137,43 @@ describe('preload bridge (preload.js)', () => {
 
     expect(handler).toHaveBeenCalledTimes(1);
     expect(handler).toHaveBeenCalledWith({ a: 2 });
+  });
+
+  it('buffers selectSection events arriving before onSelectSection registration and supports unsubscribing', () => {
+    electronMock.ipcRenderer.emitFromMain('selectSection', 'notes');
+
+    const handler = vi.fn();
+    const unsubscribe = api.onSelectSection(handler);
+
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(handler).toHaveBeenCalledWith('notes');
+
+    electronMock.ipcRenderer.emitFromMain('selectSection', 'about');
+    expect(handler).toHaveBeenCalledTimes(2);
+    expect(handler).toHaveBeenLastCalledWith('about');
+
+    unsubscribe();
+    electronMock.ipcRenderer.emitFromMain('selectSection', 'theme');
+    expect(handler).toHaveBeenCalledTimes(2);
+
+    // Buffered event while unsubscribed flushes to the next subscriber
+    const nextHandler = vi.fn();
+    const unsubscribeNext = api.onSelectSection(nextHandler);
+    expect(nextHandler).toHaveBeenCalledTimes(1);
+    expect(nextHandler).toHaveBeenCalledWith('theme');
+
+    // Non-function input does not clobber the active subscriber
+    const noopUnsubscribe = api.onSelectSection(null);
+    expect(() => noopUnsubscribe()).not.toThrow();
+    electronMock.ipcRenderer.emitFromMain('selectSection', 'notes');
+    expect(nextHandler).toHaveBeenCalledTimes(2);
+    expect(nextHandler).toHaveBeenLastCalledWith('notes');
+
+    // Stale unsubscribe from an earlier handler does not remove the newer subscriber
+    unsubscribe();
+    electronMock.ipcRenderer.emitFromMain('selectSection', 'about');
+    expect(nextHandler).toHaveBeenCalledTimes(3);
+
+    unsubscribeNext();
   });
 });

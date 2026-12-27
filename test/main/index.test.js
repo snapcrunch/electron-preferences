@@ -525,7 +525,7 @@ describe('ElectronPreferences (main process)', () => {
   });
 
   describe('IPC handlers', () => {
-    it('serves config, defaults, preferences, and serialized sections over sync IPC', () => {
+    it('serves config, defaults, preferences, and plain structured sections over sync IPC without functions', () => {
       const prefs = createPrefs();
 
       expect(electronMock.ipcMain.emitSync('getConfig')).toEqual(prefs.config);
@@ -536,9 +536,251 @@ describe('ElectronPreferences (main process)', () => {
         prefs.preferences
       );
 
-      const serializedSections = electronMock.ipcMain.emitSync('getSections');
-      expect(typeof serializedSections).toBe('string');
-      expect(serializedSections).toContain('hideFunction');
+      const sections = electronMock.ipcMain.emitSync('getSections');
+      expect(() => structuredClone(sections)).not.toThrow();
+      expect(Array.isArray(sections)).toBe(true);
+      expect(sections).toHaveLength(2);
+      expect(sections[0].id).toBe('about');
+      expect(sections[0]._hideFunctionId).toBeUndefined();
+      expect(sections[1].id).toBe('theme');
+      expect(sections[1].hideFunction).toBeUndefined();
+      expect(sections[1]._hideFunctionId).toBe('section:1');
+      // Original options.sections retains its hideFunction in main process
+      expect(typeof prefs.options.sections[1].hideFunction).toBe('function');
+    });
+
+    it('strips non-cloneable functions/symbols and forged _hideFunctionId while leaving options.sections unmutated', () => {
+      const helperFn = () => 'helper';
+      const customSymbol = Symbol('meta');
+      const disabledSectionHideFn = vi.fn(() => {
+        throw new Error('disabled section hideFunction must not run');
+      });
+      const disabledFieldHideFn = vi.fn(() => {
+        throw new Error('disabled field hideFunction must not run');
+      });
+
+      const prefs = createPrefs({
+        sections: [
+          {
+            id: 'general',
+            label: 'General',
+            _hideFunctionId: 'section:99',
+            hideFunction: 'not-a-function',
+            extraHelper: helperFn,
+            extraSymbol: customSymbol,
+            form: {
+              formHelper: helperFn,
+              groups: [
+                {
+                  label: 'Group',
+                  _hideFunctionId: 'group:99:0',
+                  groupHelper: helperFn,
+                  fields: [
+                    {
+                      label: 'Name',
+                      key: 'name',
+                      type: 'text',
+                      _hideFunctionId: 'field:99:0:0',
+                      fieldHelper: helperFn,
+                      nested: {
+                        callback: helperFn,
+                        sym: customSymbol,
+                        keep: 'ok',
+                      },
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+          {
+            id: 'disabled',
+            label: 'Disabled',
+            enabled: false,
+            hideFunction: disabledSectionHideFn,
+            form: {
+              groups: [
+                {
+                  label: 'Disabled Group',
+                  fields: [
+                    {
+                      label: 'Disabled Field',
+                      key: 'df',
+                      type: 'text',
+                      hideFunction: disabledFieldHideFn,
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      });
+
+      const sections = electronMock.ipcMain.emitSync('getSections');
+      expect(() => structuredClone(sections)).not.toThrow();
+      expect(sections[0]._hideFunctionId).toBeUndefined();
+      expect(sections[0].hideFunction).toBeUndefined();
+      expect(sections[0].extraHelper).toBeUndefined();
+      expect(sections[0].extraSymbol).toBeUndefined();
+      expect(sections[0].form.formHelper).toBeUndefined();
+      expect(sections[0].form.groups[0]._hideFunctionId).toBeUndefined();
+      expect(sections[0].form.groups[0].groupHelper).toBeUndefined();
+      expect(
+        sections[0].form.groups[0].fields[0]._hideFunctionId
+      ).toBeUndefined();
+      expect(sections[0].form.groups[0].fields[0].fieldHelper).toBeUndefined();
+      expect(sections[0].form.groups[0].fields[0].nested).toEqual({
+        keep: 'ok',
+      });
+      // Disabled section does not receive _hideFunctionId and callbacks are not registered
+      expect(sections[1]._hideFunctionId).toBeUndefined();
+      expect(
+        sections[1].form.groups[0].fields[0]._hideFunctionId
+      ).toBeUndefined();
+
+      // Original options.sections stays intact
+      expect(prefs.options.sections[0].extraHelper).toBe(helperFn);
+      expect(
+        prefs.options.sections[0].form.groups[0].fields[0].nested.callback
+      ).toBe(helperFn);
+
+      const hiddenMap = electronMock.ipcMain.emitSync('evaluateHideFunctions');
+      expect(hiddenMap).toEqual({});
+      expect(disabledSectionHideFn).not.toHaveBeenCalled();
+      expect(disabledFieldHideFn).not.toHaveBeenCalled();
+    });
+
+    it('evaluates section, group, and field hideFunctions in main process with parent-group skipping, closures, and safe error handling', async () => {
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      let featureFlagEnabled = false;
+      const secretFieldFn = vi.fn((p) => p.about?.firstName !== 'Ada');
+      const brokenFieldFn = vi.fn(() => {
+        throw new Error('broken hideFunction');
+      });
+
+      const prefs = createPrefs({
+        sections: [
+          {
+            id: 'general',
+            label: 'General',
+            hideFunction: () => !featureFlagEnabled,
+            form: {
+              groups: [
+                {
+                  label: 'Conditional Group',
+                  hideFunction: (p) => {
+                    // Attempted mutation should not affect other hideFunctions or stored preferences
+                    p.about.firstName = 'Mutated';
+                    return p.general?.hideGroup === true;
+                  },
+                  fields: [
+                    {
+                      label: 'Secret Option',
+                      key: 'secretOption',
+                      type: 'text',
+                      hideFunction: secretFieldFn,
+                    },
+                    {
+                      label: 'Broken Field',
+                      key: 'broken',
+                      type: 'text',
+                      hideFunction: brokenFieldFn,
+                    },
+                    {
+                      label: 'Null Throw Field',
+                      key: 'nullThrow',
+                      type: 'text',
+                      hideFunction: () => {
+                        throw null;
+                      },
+                    },
+                    {
+                      label: 'Async Field',
+                      key: 'asyncField',
+                      type: 'text',
+                      hideFunction: () =>
+                        Promise.reject(new Error('async boom')),
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      });
+
+      const sections = electronMock.ipcMain.emitSync('getSections');
+      expect(sections[0]._hideFunctionId).toBe('section:0');
+      expect(sections[0].form.groups[0]._hideFunctionId).toBe('group:0:0');
+      expect(sections[0].form.groups[0].fields[0]._hideFunctionId).toBe(
+        'field:0:0:0'
+      );
+      expect(sections[0].form.groups[0].fields[1]._hideFunctionId).toBe(
+        'field:0:0:1'
+      );
+      expect(sections[0].form.groups[0].fields[0].hideFunction).toBeUndefined();
+
+      // When parent group is hidden, child field hideFunctions are skipped
+      const firstEval = electronMock.ipcMain.emitSync('evaluateHideFunctions', {
+        about: { firstName: 'Ada' },
+        general: { hideGroup: true },
+      });
+      expect(firstEval).toEqual({
+        'section:0': true,
+        'group:0:0': true,
+        'field:0:0:0': false,
+        'field:0:0:1': false,
+        'field:0:0:2': false,
+        'field:0:0:3': false,
+      });
+      expect(prefs.value('about.firstName')).toBe('Ada');
+      expect(secretFieldFn).not.toHaveBeenCalled();
+      expect(brokenFieldFn).not.toHaveBeenCalled();
+      expect(errorSpy).not.toHaveBeenCalled();
+
+      // Closure variable change and visible group evaluate child fields safely
+      featureFlagEnabled = true;
+      errorSpy.mockClear();
+      const secondEval = electronMock.ipcMain.emitSync(
+        'evaluateHideFunctions',
+        {
+          about: { firstName: 'Grace' },
+          general: { hideGroup: false },
+        }
+      );
+      expect(secondEval).toEqual({
+        'section:0': false,
+        'group:0:0': false,
+        'field:0:0:0': true,
+        'field:0:0:1': false,
+        'field:0:0:2': false,
+        'field:0:0:3': false,
+      });
+      expect(secretFieldFn).toHaveBeenCalledTimes(1);
+      expect(brokenFieldFn).toHaveBeenCalledTimes(1);
+
+      // Flush microtask queue so the rejected async hideFunction is caught safely
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
+      expect(errorSpy).toHaveBeenCalled();
+      // Raw preferences payload is not dumped into main-process error logs
+      for (const call of errorSpy.mock.calls) {
+        expect(call.join(' ')).not.toContain('Grace');
+      }
+
+      // Omitting or passing non-plain-object prefs falls back to current stored preferences
+      const fallbackEval = electronMock.ipcMain.emitSync(
+        'evaluateHideFunctions'
+      );
+      expect(fallbackEval['field:0:0:0']).toBe(false);
+
+      const arrayFallbackEval = electronMock.ipcMain.emitSync(
+        'evaluateHideFunctions',
+        ['not', 'plain']
+      );
+      expect(arrayFallbackEval['field:0:0:0']).toBe(false);
     });
 
     it('handles setPreferences by saving, broadcasting, emitting frozen save payload, and returning null', () => {
@@ -651,7 +893,7 @@ describe('ElectronPreferences (main process)', () => {
       }
     );
 
-    it('creates window, applies menu, shows on ready-to-show, injects custom CSS & section tab on dom-ready, focuses on repeat show, and closes', async () => {
+    it('creates window, applies menu, shows on ready-to-show, loads custom CSS via insertCSS and selects section via IPC, focuses on repeat show, and closes', async () => {
       const customCssPath = path.join(tempDir, 'custom.css');
       fs.writeFileSync(customCssPath, 'body { color: red; }');
       electronMock.app.getAppPath.mockReturnValue(tempDir);
@@ -675,22 +917,26 @@ describe('ElectronPreferences (main process)', () => {
 
       win.webContents.emit('dom-ready');
       await vi.waitFor(() => {
-        expect(win.webContents.executeJavaScript).toHaveBeenCalledTimes(2);
+        expect(win.webContents.insertCSS).toHaveBeenCalledTimes(1);
       });
-      expect(win.webContents.executeJavaScript.mock.calls[0][0]).toContain(
-        'custom.css'
+      expect(win.webContents.insertCSS).toHaveBeenCalledWith(
+        'body { color: red; }'
       );
-      expect(win.webContents.executeJavaScript.mock.calls[1][0]).toContain(
-        'tab-theme'
+      expect(win.webContents.send).toHaveBeenCalledWith(
+        'selectSection',
+        'theme'
       );
+      expect(win.webContents.executeJavaScript).not.toHaveBeenCalled();
 
-      // Calling show() again focuses existing window and switches tab
+      // Calling show() again focuses existing window and switches tab via IPC
       const sameWin = prefs.show('about');
       expect(sameWin).toBe(win);
       expect(win.focus).toHaveBeenCalledTimes(1);
-      expect(win.webContents.executeJavaScript).toHaveBeenLastCalledWith(
-        expect.stringContaining('tab-about')
+      expect(win.webContents.send).toHaveBeenLastCalledWith(
+        'selectSection',
+        'about'
       );
+      expect(win.webContents.executeJavaScript).not.toHaveBeenCalled();
 
       // Calling close() closes and clears prefsWindow; calling again is a safe no-op
       prefs.close();
@@ -699,10 +945,263 @@ describe('ElectronPreferences (main process)', () => {
       expect(() => prefs.close()).not.toThrow();
     });
 
-    it('sets custom menuBar when provided and warns on unknown section IDs', () => {
+    it('delivers the latest section when show(section) is called again before dom-ready', async () => {
+      const prefs = createPrefs();
+
+      const win = prefs.show('theme');
+      prefs.show('about');
+      expect(win.webContents.send).not.toHaveBeenCalled();
+
+      win.webContents.emit('dom-ready');
+      expect(win.webContents.send).toHaveBeenCalledTimes(1);
+      expect(win.webContents.send).toHaveBeenCalledWith(
+        'selectSection',
+        'about'
+      );
+      expect(win.webContents.executeJavaScript).not.toHaveBeenCalled();
+    });
+
+    it('sends special-character section IDs over IPC without calling executeJavaScript', () => {
+      const maliciousId = 'about").click(); globalThis.__pwned = true; //';
+      const prefs = createPrefs({
+        sections: [
+          {
+            id: maliciousId,
+            label: 'Special',
+            icon: 'single-01',
+            form: { groups: [] },
+          },
+        ],
+      });
+
+      const win = prefs.show(maliciousId);
+      win.webContents.emit('dom-ready');
+
+      expect(win.webContents.send).toHaveBeenCalledWith(
+        'selectSection',
+        maliciousId
+      );
+      expect(win.webContents.executeJavaScript).not.toHaveBeenCalled();
+
+      prefs.show(maliciousId);
+      expect(win.webContents.send).toHaveBeenCalledTimes(2);
+      expect(win.webContents.executeJavaScript).not.toHaveBeenCalled();
+    });
+
+    it('rejects config.css paths that escape appPath via traversal, absolute paths, symlinks, or directories', async () => {
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const appDir = path.join(tempDir, 'app');
+      const outsideDir = path.join(tempDir, 'outside');
+      const subDir = path.join(appDir, 'styles');
+      fs.mkdirSync(subDir, { recursive: true });
+      fs.mkdirSync(outsideDir, { recursive: true });
+
+      const outsideCss = path.join(outsideDir, 'secret.css');
+      fs.writeFileSync(outsideCss, 'body { background: black; }');
+
+      const symlinkCss = path.join(appDir, 'linked.css');
+      fs.symlinkSync(outsideCss, symlinkCss);
+
+      electronMock.app.getAppPath.mockReturnValue(appDir);
+
+      const invalidCssPaths = [
+        '../outside/secret.css',
+        outsideCss,
+        'linked.css',
+        'styles',
+        'missing.css',
+      ];
+
+      for (const css of invalidCssPaths) {
+        errorSpy.mockClear();
+        const prefs = createPrefs({
+          config: {
+            dataStore,
+            css,
+          },
+        });
+
+        const win = prefs.show();
+        win.webContents.emit('dom-ready');
+
+        await vi.waitFor(() => {
+          expect(errorSpy).toHaveBeenCalledTimes(1);
+        });
+        expect(win.webContents.insertCSS).not.toHaveBeenCalled();
+        expect(win.webContents.executeJavaScript).not.toHaveBeenCalled();
+        prefs.close();
+      }
+
+      // Valid filename starting with '..' inside appDir is still permitted
+      const doubleDotCss = path.join(appDir, '..custom.css');
+      fs.writeFileSync(doubleDotCss, '.ok { color: green; }');
+      errorSpy.mockClear();
+
+      const validPrefs = createPrefs({
+        config: {
+          dataStore,
+          css: '..custom.css',
+        },
+      });
+      const validWin = validPrefs.show();
+      validWin.webContents.emit('dom-ready');
+
+      await vi.waitFor(() => {
+        expect(validWin.webContents.insertCSS).toHaveBeenCalledWith(
+          '.ok { color: green; }'
+        );
+      });
+      expect(errorSpy).not.toHaveBeenCalled();
+      validPrefs.close();
+    });
+
+    it('skips insertCSS if the window closes before custom CSS finishes loading', async () => {
+      const customCssPath = path.join(tempDir, 'slow.css');
+      fs.writeFileSync(customCssPath, 'body { color: blue; }');
+      electronMock.app.getAppPath.mockReturnValue(tempDir);
+
+      let releaseRead;
+      const realReadFile = fs.promises.readFile.bind(fs.promises);
+      vi.spyOn(fs.promises, 'readFile').mockImplementation(async (...args) => {
+        await new Promise((resolve) => {
+          releaseRead = resolve;
+        });
+
+        return realReadFile(...args);
+      });
+
+      const prefs = createPrefs({
+        config: {
+          dataStore,
+          css: 'slow.css',
+        },
+      });
+
+      const win = prefs.show();
+      win.webContents.emit('dom-ready');
+
+      await vi.waitFor(() => {
+        expect(releaseRead).toBeTypeOf('function');
+      });
+
+      prefs.close();
+      releaseRead();
+      await new Promise((resolve) => {
+        setTimeout(resolve, 10);
+      });
+
+      expect(win.webContents.insertCSS).not.toHaveBeenCalled();
+    });
+
+    it('handles reloads without dropping selectSection or injecting duplicate CSS', async () => {
+      const customCssPath = path.join(tempDir, 'reload.css');
+      fs.writeFileSync(customCssPath, 'body { color: purple; }');
+      electronMock.app.getAppPath.mockReturnValue(tempDir);
+
+      const pendingReads = [];
+      const realReadFile = fs.promises.readFile.bind(fs.promises);
+      vi.spyOn(fs.promises, 'readFile').mockImplementation(async (...args) => {
+        await new Promise((resolve) => {
+          pendingReads.push(resolve);
+        });
+
+        return realReadFile(...args);
+      });
+
+      const prefs = createPrefs({
+        config: {
+          dataStore,
+          css: 'reload.css',
+        },
+      });
+
+      const win = prefs.show('about');
+      win.webContents.emit('dom-ready');
+      await vi.waitFor(() => {
+        expect(pendingReads).toHaveLength(1);
+      });
+
+      // Reload resets loaded state and invalidates in-flight CSS read
+      win.webContents.emit('did-start-loading');
+      prefs.show('theme');
+      expect(win.webContents.send).toHaveBeenCalledTimes(1);
+
+      win.webContents.emit('dom-ready');
+      expect(win.webContents.send).toHaveBeenCalledTimes(2);
+      expect(win.webContents.send).toHaveBeenLastCalledWith(
+        'selectSection',
+        'theme'
+      );
+
+      await vi.waitFor(() => {
+        expect(pendingReads).toHaveLength(2);
+      });
+
+      // Resolve stale read first, then current read: only the current generation injects CSS
+      pendingReads[0]();
+      pendingReads[1]();
+      await vi.waitFor(() => {
+        expect(win.webContents.insertCSS).toHaveBeenCalledTimes(1);
+      });
+      prefs.close();
+    });
+
+    it('rejects oversized custom CSS files and skips destroyed webContents safely', async () => {
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const hugeCssPath = path.join(tempDir, 'huge.css');
+      fs.writeFileSync(hugeCssPath, 'body {}');
+      electronMock.app.getAppPath.mockReturnValue(tempDir);
+
+      const realStat = fs.promises.stat.bind(fs.promises);
+      vi.spyOn(fs.promises, 'stat').mockImplementation(async (target) => {
+        const s = await realStat(target);
+        return Object.assign(Object.create(Object.getPrototypeOf(s)), s, {
+          size: 6 * 1024 * 1024,
+        });
+      });
+
+      const prefs = createPrefs({
+        config: {
+          dataStore,
+          css: 'huge.css',
+        },
+      });
+      const win = prefs.show();
+      win.webContents.emit('dom-ready');
+
+      await vi.waitFor(() => {
+        expect(errorSpy).toHaveBeenCalledWith(
+          expect.stringContaining('exceeds maximum allowed size')
+        );
+      });
+      expect(win.webContents.insertCSS).not.toHaveBeenCalled();
+
+      // Destroyed webContents is skipped without throwing
+      win.webContents.isDestroyed.mockReturnValue(true);
+      win.webContents.emit('dom-ready');
+      expect(win.webContents.send).not.toHaveBeenCalled();
+      prefs.close();
+    });
+
+    it('sets custom menuBar when provided and warns on unknown or disabled section IDs', () => {
       const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
       const fakeMenu = { items: [] };
-      const prefs = createPrefs({ menuBar: fakeMenu });
+      const prefs = createPrefs({
+        menuBar: fakeMenu,
+        sections: [
+          {
+            id: 'about',
+            label: 'About',
+            form: { groups: [] },
+          },
+          {
+            id: 'disabled-sec',
+            label: 'Disabled',
+            enabled: false,
+            form: { groups: [] },
+          },
+        ],
+      });
 
       const win = prefs.show('nonexistent-section');
       expect(win.setMenu).toHaveBeenCalledWith(fakeMenu);
@@ -710,6 +1209,15 @@ describe('ElectronPreferences (main process)', () => {
       expect(warnSpy).toHaveBeenCalledWith(
         expect.stringContaining('nonexistent-section')
       );
+
+      warnSpy.mockClear();
+      prefs.show('disabled-sec');
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('disabled-sec')
+      );
+      win.webContents.emit('dom-ready');
+      expect(win.webContents.send).not.toHaveBeenCalled();
+      prefs.close();
     });
   });
 });

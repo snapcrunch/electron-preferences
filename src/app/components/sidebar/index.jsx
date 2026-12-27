@@ -25,6 +25,7 @@ class Sidebar extends React.Component {
           key={section.id}
           allPreferences={preferences}
           field={section}
+          hiddenMap={this.props.hiddenMap}
         >
           <li
             className={className}
@@ -121,6 +122,7 @@ Sidebar.propTypes = {
   selectSection: PropTypes.func,
   onTablistKeyDown: PropTypes.func,
   preferences: PropTypes.object,
+  hiddenMap: PropTypes.object,
 };
 
 export default Sidebar;

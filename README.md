@@ -256,6 +256,7 @@ Controls the stored preference format and whether alpha selection is enabled:
 number in ms. Timeout before the modal dialog is closed. Default 100ms.
 
 ### `message`
+Displays a read-only heading and HTML `content` panel. HTML in `content` is sanitized with [DOMPurify](https://github.com/cure53/DOMPurify) before rendering to strip scripts, embedded `<style>`/`<form>` tags, event handlers, and unsafe URLs while preserving standard markup.
 
 ### `number`
 
@@ -278,7 +279,7 @@ number in ms. Timeout before the modal dialog is closed. Default 100ms.
 
 ### Conditional preferences
 Sections, groups or fields can be conditionally hidden.
-Each one of these entities support the `hideFunction` property. This function has the current preferences as parameter and requires a boolean whether or not this entity should be hidden.
+Each one of these entities support the `hideFunction` property. This function has the current preferences as parameter and requires a boolean whether or not this entity should be hidden. `hideFunction` callbacks are evaluated in the main process (without serializing or `eval`ing code in the renderer), so closures over main-process state work as expected.
 
 #### Example
 ````javascript
@@ -297,7 +298,7 @@ You prefer a dark theme over a light theme? No problem, we have them both. The l
 <img src="misc/dark.png" />
 <img src="misc/light.png" />
 
-Still not matching your layout? You can easily customize the complete look by injecting your own custom CSS!
+Still not matching your layout? You can easily customize the complete look by injecting your own custom CSS! Set `config.css` to a CSS file path relative to `app.getAppPath()` (paths resolving outside the application directory are rejected); it is loaded in the main process and applied via Electron's `webContents.insertCSS`. Note that relative `url(...)` references inside custom CSS resolve relative to `build/index.html` rather than the CSS file's directory.
 
 ### Icons
 

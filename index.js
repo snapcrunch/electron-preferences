@@ -10,7 +10,146 @@ const fs = require('fs');
 const crypto = require('crypto');
 const _ = require('lodash');
 const { EventEmitter2 } = require('eventemitter2');
-const jsonSerializer = require('serialize-javascript'); //also serializes functions etc.
+
+function cloneSerializableValue(value, seen = new WeakMap()) {
+  if (value === null || typeof value !== 'object') {
+    return typeof value === 'function' || typeof value === 'symbol'
+      ? undefined
+      : value;
+  }
+
+  if (seen.has(value)) {
+    return seen.get(value);
+  }
+
+  if (value instanceof Date) {
+    return new Date(value.getTime());
+  }
+
+  if (value instanceof RegExp) {
+    return new RegExp(value.source, value.flags);
+  }
+
+  if (Array.isArray(value)) {
+    const arr = [];
+    seen.set(value, arr);
+    for (const item of value) {
+      arr.push(cloneSerializableValue(item, seen));
+    }
+    return arr;
+  }
+
+  const obj = {};
+  seen.set(value, obj);
+  for (const [key, entry] of Object.entries(value)) {
+    if (typeof entry === 'function' || typeof entry === 'symbol') {
+      continue;
+    }
+
+    obj[key] = cloneSerializableValue(entry, seen);
+  }
+
+  return obj;
+}
+
+function formatErrorMessage(error) {
+  if (error && typeof error === 'object' && 'message' in error) {
+    return String(error.message);
+  }
+
+  try {
+    return String(error);
+  } catch {
+    return 'Unknown error';
+  }
+}
+
+function stripHideFunction(
+  entity,
+  hideId,
+  hideFunctions,
+  { register = true, parentGroupId = null } = {}
+) {
+  if (!entity || typeof entity !== 'object') {
+    return cloneSerializableValue(entity);
+  }
+
+  const copy = cloneSerializableValue(entity);
+  delete copy.hideFunction;
+  delete copy._hideFunctionId;
+
+  if (register && typeof entity.hideFunction === 'function') {
+    hideFunctions.set(hideId, {
+      fn: entity.hideFunction,
+      parentGroupId,
+    });
+    copy._hideFunctionId = hideId;
+  }
+
+  return copy;
+}
+
+function prepareSectionsForIpc(sections) {
+  const hideFunctions = new Map();
+  if (!Array.isArray(sections)) {
+    return { hideFunctions, serializableSections: [] };
+  }
+
+  const serializableSections = sections.map((section, sectionIdx) => {
+    if (!section || typeof section !== 'object') {
+      return cloneSerializableValue(section);
+    }
+
+    const isSectionEnabled = section.enabled !== false;
+    const sectionCopy = stripHideFunction(
+      section,
+      `section:${sectionIdx}`,
+      hideFunctions,
+      { register: isSectionEnabled }
+    );
+
+    if (section.form && typeof section.form === 'object') {
+      const formCopy = cloneSerializableValue(section.form);
+      if (Array.isArray(section.form.groups)) {
+        formCopy.groups = section.form.groups.map((group, groupIdx) => {
+          if (!group || typeof group !== 'object') {
+            return cloneSerializableValue(group);
+          }
+
+          const groupHideId = `group:${sectionIdx}:${groupIdx}`;
+          const groupCopy = stripHideFunction(
+            group,
+            groupHideId,
+            hideFunctions,
+            { register: isSectionEnabled }
+          );
+
+          if (Array.isArray(group.fields)) {
+            groupCopy.fields = group.fields.map((field, fieldIdx) =>
+              stripHideFunction(
+                field,
+                `field:${sectionIdx}:${groupIdx}:${fieldIdx}`,
+                hideFunctions,
+                {
+                  register: isSectionEnabled,
+                  parentGroupId: groupHideId,
+                }
+              )
+            );
+          }
+
+          return groupCopy;
+        });
+      }
+
+      sectionCopy.form = formCopy;
+    }
+
+    return sectionCopy;
+  });
+
+  return { hideFunctions, serializableSections };
+}
 
 function readJsonFileSync(filePath) {
   let content = fs.readFileSync(filePath, 'utf8');
@@ -39,6 +178,67 @@ async function renameWithRetry(from, to) {
       });
     }
   }
+}
+
+const MAX_CUSTOM_CSS_BYTES = 5 * 1024 * 1024;
+
+function isWindowUsable(win) {
+  return Boolean(
+    win && !win.isDestroyed?.() && !win.webContents?.isDestroyed?.()
+  );
+}
+
+function isPathWithinDirectory(baseDir, targetPath) {
+  const relative = path.relative(baseDir, targetPath);
+  return (
+    relative !== '' &&
+    relative !== '..' &&
+    !relative.startsWith(`..${path.sep}`) &&
+    !path.isAbsolute(relative)
+  );
+}
+
+async function readCustomCssFile(appPath, cssFile) {
+  if (typeof appPath !== 'string' || appPath.trim() === '') {
+    throw new Error('Application path must be a non-empty string.');
+  }
+
+  if (typeof cssFile !== 'string' || cssFile.trim() === '') {
+    throw new Error('Custom CSS path must be a non-empty string.');
+  }
+
+  const resolvedAppPath = path.resolve(appPath);
+  const resolvedCssPath = path.resolve(resolvedAppPath, cssFile);
+
+  if (!isPathWithinDirectory(resolvedAppPath, resolvedCssPath)) {
+    throw new Error(
+      `Custom CSS path '${cssFile}' must stay within the application directory.`
+    );
+  }
+
+  const [realAppPath, realCssPath] = await Promise.all([
+    fs.promises.realpath(resolvedAppPath),
+    fs.promises.realpath(resolvedCssPath),
+  ]);
+
+  if (!isPathWithinDirectory(realAppPath, realCssPath)) {
+    throw new Error(
+      `Custom CSS path '${cssFile}' resolves outside the application directory.`
+    );
+  }
+
+  const stat = await fs.promises.stat(realCssPath);
+  if (!stat.isFile()) {
+    throw new Error(`Custom CSS path '${cssFile}' is not a regular file.`);
+  }
+
+  if (stat.size > MAX_CUSTOM_CSS_BYTES) {
+    throw new Error(
+      `Custom CSS file '${cssFile}' exceeds maximum allowed size (${MAX_CUSTOM_CSS_BYTES} bytes).`
+    );
+  }
+
+  return fs.promises.readFile(realCssPath, 'utf8');
 }
 
 class ElectronPreferences extends EventEmitter2 {
@@ -85,6 +285,12 @@ class ElectronPreferences extends EventEmitter2 {
       });
     }
 
+    const { hideFunctions, serializableSections } = prepareSectionsForIpc(
+      options.sections
+    );
+    this._hideFunctions = hideFunctions;
+    this._serializableSections = serializableSections;
+
     if (!this.dataStore) {
       throw new Error("The 'dataStore' option is required.");
     }
@@ -124,6 +330,8 @@ class ElectronPreferences extends EventEmitter2 {
     }
 
     this._writeQueue = Promise.resolve();
+    this._isWindowLoaded = false;
+    this._pendingSection = null;
     this._saveInBackground();
 
     ipcMain.on('showPreferences', (_, section) => {
@@ -139,7 +347,53 @@ class ElectronPreferences extends EventEmitter2 {
     });
 
     ipcMain.on('getSections', (event) => {
-      event.returnValue = jsonSerializer(this.options.sections);
+      event.returnValue = _.cloneDeep(this._serializableSections);
+    });
+
+    ipcMain.on('evaluateHideFunctions', (event, prefs) => {
+      const hiddenMap = {};
+      const inputPrefs = _.isPlainObject(prefs) ? prefs : this.preferences;
+
+      try {
+        for (const [id, entry] of this._hideFunctions.entries()) {
+          const { fn, parentGroupId } = entry;
+          if (parentGroupId && hiddenMap[parentGroupId] === true) {
+            hiddenMap[id] = false;
+            continue;
+          }
+
+          try {
+            const result = fn(_.cloneDeep(inputPrefs));
+            if (
+              result !== null &&
+              (typeof result === 'object' || typeof result === 'function') &&
+              typeof result.then === 'function'
+            ) {
+              console.error(
+                `Async hideFunction is not supported for '${id}'. Return a synchronous boolean instead.`
+              );
+              Promise.resolve(result).catch((asyncError) => {
+                console.error(
+                  `Async hideFunction '${id}' rejected: ${formatErrorMessage(asyncError)}`,
+                  asyncError
+                );
+              });
+              hiddenMap[id] = false;
+              continue;
+            }
+
+            hiddenMap[id] = Boolean(result);
+          } catch (error) {
+            console.error(
+              `Seems like there's an error within your hideFunction '${id}'. Please investigate: ${formatErrorMessage(error)}`,
+              error
+            );
+            hiddenMap[id] = false;
+          }
+        }
+      } finally {
+        event.returnValue = hiddenMap;
+      }
     });
 
     ipcMain.on('restoreDefaults', (_) => {
@@ -377,13 +631,27 @@ class ElectronPreferences extends EventEmitter2 {
 
   show(section) {
     if (typeof section !== 'undefined') {
-      const sectionIds = this.options.sections.map((section) => section.id);
+      const sectionIds = this.options.sections
+        .filter((item) => item.enabled !== false)
+        .map((item) => item.id);
       if (!sectionIds.includes(section)) {
+        let sectionLabel;
+        try {
+          sectionLabel = String(section);
+        } catch {
+          sectionLabel = '[unprintable]';
+        }
         console.warn(
-          `Could not find a section with id '${section}'. Ignoring the parameter`
+          `Could not find an enabled section with id '${sectionLabel}'. Ignoring the parameter`
         );
         section = undefined;
       }
+    }
+
+    if (this.prefsWindow && !isWindowUsable(this.prefsWindow)) {
+      this.prefsWindow = null;
+      this._isWindowLoaded = false;
+      this._pendingSection = null;
     }
 
     if (this.prefsWindow) {
@@ -394,24 +662,30 @@ class ElectronPreferences extends EventEmitter2 {
       }
 
       if (section) {
-        this.prefsWindow.webContents.executeJavaScript(` \
-              document.getElementById("tab-${section}").click() \
-              ;0
-            `); // ";0" is needed so nothing is returned (especially not an non-cloneable IPC object) by JS.
+        if (this._isWindowLoaded) {
+          this.prefsWindow.webContents.send('selectSection', section);
+        } else {
+          this._pendingSection = section;
+        }
       }
 
       return this.prefsWindow;
     }
 
-    this.prefsWindow = new BrowserWindow(this.getBrowserWindowOptions());
+    this._isWindowLoaded = false;
+    this._pendingSection = section || null;
+
+    const win = new BrowserWindow(this.getBrowserWindowOptions());
+    this.prefsWindow = win;
+    let loadGeneration = 0;
 
     if (this.options.menuBar) {
-      this.prefsWindow.setMenu(this.options.menuBar);
+      win.setMenu(this.options.menuBar);
     } else {
-      this.prefsWindow.removeMenu();
+      win.removeMenu();
     }
 
-    this.prefsWindow.loadURL(
+    win.loadURL(
       url.format({
         pathname: path.join(__dirname, 'build/index.html'),
         protocol: 'file:',
@@ -419,56 +693,65 @@ class ElectronPreferences extends EventEmitter2 {
       })
     );
 
-    this.prefsWindow.once('ready-to-show', () => {
+    win.once('ready-to-show', () => {
       // Show: false by default, then show when ready to prevent page "flicker"
-      this.prefsWindow.show();
+      win.show();
     });
 
-    this.prefsWindow.webContents.on('dom-ready', async () => {
+    win.webContents.on('did-start-loading', () => {
+      loadGeneration += 1;
+      if (win === this.prefsWindow) {
+        this._isWindowLoaded = false;
+      }
+    });
+
+    win.webContents.on('dom-ready', async () => {
+      if (win !== this.prefsWindow || !isWindowUsable(win)) {
+        return;
+      }
+
+      const generation = ++loadGeneration;
+      this._isWindowLoaded = true;
+
+      if (this._pendingSection) {
+        const pendingSection = this._pendingSection;
+        this._pendingSection = null;
+        win.webContents.send('selectSection', pendingSection);
+      }
+
       // Load custom css file
       const cssFile = this.config.css;
       if (cssFile) {
-        const file = path.join(app.getAppPath(), cssFile).replace(/\\/g, '/'); // Make sure it also works in Windows
-
         try {
-          if (await fs.promises.stat(file)) {
-            await this.prefsWindow.webContents.executeJavaScript(` \
-					  		var f = document.createElement("link"); \
-					  		f.rel = "stylesheet"; \
-					  		f.type = "text/css"; \
-					  		f.href = "${file}"; \
-					  		document.getElementsByTagName("head")[0].appendChild(f) \
-					  		;0
-					  	`); // ";0" is needed so nothing is returned (especially not an non-cloneable IPC object) by JS.
+          const css = await readCustomCssFile(app.getAppPath(), cssFile);
+          if (
+            win !== this.prefsWindow ||
+            generation !== loadGeneration ||
+            !isWindowUsable(win)
+          ) {
+            return;
           }
-        } catch (error) {
-          console.error(`Could not load css file ${file}: ${error}`);
-        }
-      }
 
-      if (section) {
-        try {
-          await this.prefsWindow.webContents.executeJavaScript(` \
-					  		document.getElementById("tab-${section}").click() \
-					  		;0
-					  	`); // ";0" is needed so nothing is returned (especially not an non-cloneable IPC object) by JS.
+          await win.webContents.insertCSS(css);
         } catch (error) {
-          console.error(
-            `Could not open the requested section ${section}: ${error}`
-          );
+          console.error(`Could not load css file ${cssFile}: ${error}`);
         }
       }
     });
 
-    this.prefsWindow.on('closed', () => {
-      this.prefsWindow = null;
+    win.on('closed', () => {
+      if (this.prefsWindow === win) {
+        this.prefsWindow = null;
+        this._isWindowLoaded = false;
+        this._pendingSection = null;
+      }
     });
 
     if (this.options.debug) {
-      this.prefsWindow.webContents.openDevTools();
+      win.webContents.openDevTools();
     }
 
-    return this.prefsWindow;
+    return win;
   }
 
   close() {
@@ -476,7 +759,14 @@ class ElectronPreferences extends EventEmitter2 {
       return;
     }
 
-    this.prefsWindow.close();
+    const win = this.prefsWindow;
+    if (!win.isDestroyed?.()) {
+      win.close();
+    } else {
+      this.prefsWindow = null;
+      this._isWindowLoaded = false;
+      this._pendingSection = null;
+    }
   }
 
   resetToDefaults() {
