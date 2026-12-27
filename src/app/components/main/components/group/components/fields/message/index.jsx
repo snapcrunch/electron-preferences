@@ -4,6 +4,10 @@ import React from 'react';
 import PropTypes from 'prop-types';
 import DOMPurify from 'dompurify';
 
+const SANITIZE_OPTIONS = {
+  FORBID_TAGS: ['style', 'form'],
+};
+
 class MessageField extends React.Component {
   render() {
     if (!this.heading && !this.content) {
@@ -37,7 +41,7 @@ class MessageField extends React.Component {
     const rawContent = this.content == null ? '' : String(this.content);
 
     return {
-      __html: DOMPurify.sanitize(rawContent),
+      __html: DOMPurify.sanitize(rawContent, SANITIZE_OPTIONS),
     };
   }
 }
