@@ -112,6 +112,13 @@ describe('Renderer App (src/app/index.jsx)', () => {
                 },
               ],
             },
+            {
+              label: 'Conditional Group',
+              _hideFunctionId: 'group:0:1',
+              fields: [
+                { label: 'Group Detail', key: 'groupDetail', type: 'text' },
+              ],
+            },
           ],
         },
       },
@@ -125,6 +132,7 @@ describe('Renderer App (src/app/index.jsx)', () => {
     ]);
     globalThis.api.evaluateHideFunctions = vi.fn((prefs) => ({
       'field:0:0:1': prefs.about?.firstName !== 'Unlock',
+      'group:0:1': prefs.about?.firstName !== 'Unlock',
       'section:1': prefs.about?.firstName !== 'Unlock',
     }));
 
@@ -134,6 +142,7 @@ describe('Renderer App (src/app/index.jsx)', () => {
     expect(
       screen.queryByLabelText('Conditional Detail')
     ).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Group Detail')).not.toBeInTheDocument();
     expect(
       screen.queryByRole('tab', { name: 'Secret Tab' })
     ).not.toBeInTheDocument();
@@ -144,6 +153,7 @@ describe('Renderer App (src/app/index.jsx)', () => {
 
     expect(globalThis.api.evaluateHideFunctions).toHaveBeenCalledTimes(2);
     expect(screen.getByLabelText('Conditional Detail')).toBeInTheDocument();
+    expect(screen.getByLabelText('Group Detail')).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Secret Tab' })).toBeInTheDocument();
   });
 

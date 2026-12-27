@@ -42,7 +42,7 @@ test/
   helpers/electronMock.js # Reusable Electron mock injected into CJS require.cache
   utils/                  # Pure utility unit tests
   main/                   # Main-process ElectronPreferences & IPC tests (real temp fs)
-  preload/                # Preload contextBridge & deserialization tests
+  preload/                # Preload contextBridge & IPC bridge tests
   components/             # Core UI & all 13 field component tests (jsdom + RTL)
   app/                    # Renderer App smoke test (src/app/index.jsx)
 example/                  # Demo Electron app (main.js, preferences.js, preload.js, renderer.js)

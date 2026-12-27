@@ -11,50 +11,138 @@ const crypto = require('crypto');
 const _ = require('lodash');
 const { EventEmitter2 } = require('eventemitter2');
 
-function stripHideFunction(entity, hideId, hideFunctions) {
-  const copy = { ...entity };
-  if (typeof copy.hideFunction === 'function') {
-    hideFunctions.set(hideId, copy.hideFunction);
-    copy._hideFunctionId = hideId;
+function cloneSerializableValue(value, seen = new WeakMap()) {
+  if (value === null || typeof value !== 'object') {
+    return typeof value === 'function' || typeof value === 'symbol'
+      ? undefined
+      : value;
   }
 
+  if (seen.has(value)) {
+    return seen.get(value);
+  }
+
+  if (value instanceof Date) {
+    return new Date(value.getTime());
+  }
+
+  if (value instanceof RegExp) {
+    return new RegExp(value.source, value.flags);
+  }
+
+  if (Array.isArray(value)) {
+    const arr = [];
+    seen.set(value, arr);
+    for (const item of value) {
+      arr.push(cloneSerializableValue(item, seen));
+    }
+    return arr;
+  }
+
+  const obj = {};
+  seen.set(value, obj);
+  for (const [key, entry] of Object.entries(value)) {
+    if (typeof entry === 'function' || typeof entry === 'symbol') {
+      continue;
+    }
+
+    obj[key] = cloneSerializableValue(entry, seen);
+  }
+
+  return obj;
+}
+
+function formatErrorMessage(error) {
+  if (error && typeof error === 'object' && 'message' in error) {
+    return String(error.message);
+  }
+
+  try {
+    return String(error);
+  } catch {
+    return 'Unknown error';
+  }
+}
+
+function stripHideFunction(
+  entity,
+  hideId,
+  hideFunctions,
+  { register = true, parentGroupId = null } = {}
+) {
+  if (!entity || typeof entity !== 'object') {
+    return cloneSerializableValue(entity);
+  }
+
+  const copy = cloneSerializableValue(entity);
   delete copy.hideFunction;
+  delete copy._hideFunctionId;
+
+  if (register && typeof entity.hideFunction === 'function') {
+    hideFunctions.set(hideId, {
+      fn: entity.hideFunction,
+      parentGroupId,
+    });
+    copy._hideFunctionId = hideId;
+  }
 
   return copy;
 }
 
 function prepareSectionsForIpc(sections) {
   const hideFunctions = new Map();
+  if (!Array.isArray(sections)) {
+    return { hideFunctions, serializableSections: [] };
+  }
+
   const serializableSections = sections.map((section, sectionIdx) => {
+    if (!section || typeof section !== 'object') {
+      return cloneSerializableValue(section);
+    }
+
+    const isSectionEnabled = section.enabled !== false;
     const sectionCopy = stripHideFunction(
       section,
       `section:${sectionIdx}`,
-      hideFunctions
+      hideFunctions,
+      { register: isSectionEnabled }
     );
 
-    if (sectionCopy.form) {
-      sectionCopy.form = {
-        ...sectionCopy.form,
-        groups: (sectionCopy.form.groups || []).map((group, groupIdx) => {
+    if (section.form && typeof section.form === 'object') {
+      const formCopy = cloneSerializableValue(section.form);
+      if (Array.isArray(section.form.groups)) {
+        formCopy.groups = section.form.groups.map((group, groupIdx) => {
+          if (!group || typeof group !== 'object') {
+            return cloneSerializableValue(group);
+          }
+
+          const groupHideId = `group:${sectionIdx}:${groupIdx}`;
           const groupCopy = stripHideFunction(
             group,
-            `group:${sectionIdx}:${groupIdx}`,
-            hideFunctions
+            groupHideId,
+            hideFunctions,
+            { register: isSectionEnabled }
           );
 
-          if (Array.isArray(groupCopy.fields)) {
-            groupCopy.fields = groupCopy.fields.map((field, fieldIdx) =>
+          if (Array.isArray(group.fields)) {
+            groupCopy.fields = group.fields.map((field, fieldIdx) =>
               stripHideFunction(
                 field,
                 `field:${sectionIdx}:${groupIdx}:${fieldIdx}`,
-                hideFunctions
+                hideFunctions,
+                {
+                  register: isSectionEnabled,
+                  parentGroupId: groupHideId,
+                }
               )
             );
           }
 
           return groupCopy;
-        }),
-      };
+        });
+      }
+
+      sectionCopy.form = formCopy;
     }
 
     return sectionCopy;
@@ -201,24 +289,48 @@ class ElectronPreferences extends EventEmitter2 {
 
     ipcMain.on('evaluateHideFunctions', (event, prefs) => {
       const hiddenMap = {};
-      const inputPrefs =
-        prefs && typeof prefs === 'object' ? prefs : this.preferences;
+      const inputPrefs = _.isPlainObject(prefs) ? prefs : this.preferences;
 
-      for (const [id, fn] of this._hideFunctions.entries()) {
-        try {
-          hiddenMap[id] = Boolean(fn(_.cloneDeep(inputPrefs)));
-        } catch (error) {
-          console.error(
-            "Seems like there's an error within your hideFunction. Please investigate: " +
-              error.message,
-            error
-          );
-          console.error('These were the current preferences: ', inputPrefs);
-          hiddenMap[id] = false;
+      try {
+        for (const [id, entry] of this._hideFunctions.entries()) {
+          const { fn, parentGroupId } = entry;
+          if (parentGroupId && hiddenMap[parentGroupId] === true) {
+            hiddenMap[id] = false;
+            continue;
+          }
+
+          try {
+            const result = fn(_.cloneDeep(inputPrefs));
+            if (
+              result !== null &&
+              (typeof result === 'object' || typeof result === 'function') &&
+              typeof result.then === 'function'
+            ) {
+              console.error(
+                `Async hideFunction is not supported for '${id}'. Return a synchronous boolean instead.`
+              );
+              Promise.resolve(result).catch((asyncError) => {
+                console.error(
+                  `Async hideFunction '${id}' rejected: ${formatErrorMessage(asyncError)}`,
+                  asyncError
+                );
+              });
+              hiddenMap[id] = false;
+              continue;
+            }
+
+            hiddenMap[id] = Boolean(result);
+          } catch (error) {
+            console.error(
+              `Seems like there's an error within your hideFunction '${id}'. Please investigate: ${formatErrorMessage(error)}`,
+              error
+            );
+            hiddenMap[id] = false;
+          }
         }
+      } finally {
+        event.returnValue = hiddenMap;
       }
-
-      event.returnValue = hiddenMap;
     });
 
     ipcMain.on('restoreDefaults', (_) => {

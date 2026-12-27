@@ -34,16 +34,19 @@ for (const section of sections) {
 }
 
 const hasMainHideFunctions = (sectionList) =>
+  Array.isArray(sectionList) &&
   sectionList.some(
     (section) =>
-      typeof section._hideFunctionId === 'string' ||
-      (section.form?.groups || []).some(
-        (group) =>
-          typeof group._hideFunctionId === 'string' ||
-          (group.fields || []).some(
-            (field) => typeof field._hideFunctionId === 'string'
-          )
-      )
+      typeof section?._hideFunctionId === 'string' ||
+      (Array.isArray(section?.form?.groups) &&
+        section.form.groups.some(
+          (group) =>
+            typeof group?._hideFunctionId === 'string' ||
+            (Array.isArray(group?.fields) &&
+              group.fields.some(
+                (field) => typeof field?._hideFunctionId === 'string'
+              ))
+        ))
   );
 
 const shouldEvaluateHideFunctions =

@@ -97,4 +97,29 @@ describe('HideableComponent', () => {
 
     expect(screen.getByText('Hidden Via Main')).toBeInTheDocument();
   });
+
+  it('ignores prototype keys and missing hiddenMap entries safely', () => {
+    const { rerender } = render(
+      <HideableComponent
+        field={{ key: 'proto', _hideFunctionId: 'toString' }}
+        allPreferences={{}}
+        hiddenMap={{}}
+      >
+        <div>Proto Safe</div>
+      </HideableComponent>
+    );
+
+    expect(screen.getByText('Proto Safe')).toBeInTheDocument();
+
+    rerender(
+      <HideableComponent
+        field={{ key: 'missing', _hideFunctionId: 'field:0:0:9' }}
+        allPreferences={{}}
+      >
+        <div>Proto Safe</div>
+      </HideableComponent>
+    );
+
+    expect(screen.getByText('Proto Safe')).toBeInTheDocument();
+  });
 });
