@@ -34,14 +34,14 @@ class SecretField extends React.Component {
           shouldCloseOnOverlayClick={true}
           isOpen={this.state.showInputModal}
           contentLabel="Set your secret"
-          closeTimeoutMS={this.modalCloseTimeoutMs}
+          closeTimeoutMS={this.modalCloseTimeoutMS}
         >
           <div className="secret-modal">
             <h3>Set your secret:</h3>
             <input
               type="text"
               onChange={this.onChange.bind(this)}
-              value={this.value}
+              value={this.state.updatedSecret}
               aria-label={this.label}
             />
             <div className="buttons">

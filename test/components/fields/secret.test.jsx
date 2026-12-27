@@ -2,7 +2,7 @@
 import React from 'react';
 import ReactModal from 'react-modal';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { act, render, screen, fireEvent } from '@testing-library/react';
 import SecretField from '../../../src/app/components/main/components/group/components/fields/secret/index.jsx';
 
 describe('SecretField', () => {
@@ -46,7 +46,7 @@ describe('SecretField', () => {
     expect(screen.getByLabelText('secret')).toHaveValue('superSecret');
   });
 
-  it('encrypts and saves a new secret, resets to null, and supports cancel', () => {
+  it('encrypts and saves a new secret, resets to null, and supports cancel', async () => {
     const onChange = vi.fn();
     const field = { label: 'Password', key: 'password', type: 'secret' };
 
@@ -62,36 +62,72 @@ describe('SecretField', () => {
     expect(globalThis.api.encrypt).toHaveBeenCalledWith('s3cr3t');
     expect(onChange).toHaveBeenCalledWith('enc:s3cr3t');
 
-    // Reset clears the secret to null
-    fireEvent.click(screen.getByRole('button', { name: 'Change' }));
+    // Reset clears the secret to null. The page is hidden until the modal is closed
+    fireEvent.click(await screen.findByRole('button', { name: 'Change' }));
     fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
     expect(onChange).toHaveBeenLastCalledWith(null);
 
     // Cancel leaves onChange untouched
     onChange.mockClear();
-    fireEvent.click(screen.getByRole('button', { name: 'Change' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Change' }));
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(onChange).not.toHaveBeenCalled();
   });
 
-  it.fails(
-    'controls the modal input with updatedSecret state instead of undefined this.value (GH #220)',
-    () => {
-      render(
-        <SecretField
-          field={{ label: 'Token', key: 'token', type: 'secret' }}
-          value=""
-          onChange={vi.fn()}
-        />,
-        { container: appRoot }
-      );
+  it('controls the modal input and starts empty each time it opens', async () => {
+    render(
+      <SecretField
+        field={{ label: 'Token', key: 'token', type: 'secret' }}
+        value=""
+        onChange={vi.fn()}
+      />,
+      { container: appRoot }
+    );
 
-      fireEvent.click(screen.getByRole('button', { name: 'Change' }));
-      const modalInput = screen.getByLabelText('Token');
-      fireEvent.change(modalInput, { target: { value: 'typed-secret' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Change' }));
+    const modalInput = screen.getByLabelText('Token');
+    fireEvent.change(modalInput, { target: { value: 'typed-secret' } });
 
-      // A controlled React input reflects state updates on the value attribute
-      expect(modalInput.getAttribute('value')).toBe('typed-secret');
+    // A controlled React input reflects state updates on the value attribute
+    expect(modalInput.getAttribute('value')).toBe('typed-secret');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Change' }));
+    expect(screen.getByLabelText('Token')).toHaveValue('');
+  });
+
+  it.each([
+    [undefined, 100],
+    [500, 500],
+  ])(
+    'keeps the closing modal for modalCloseTimeoutMS (%o -> %i ms)',
+    (modalCloseTimeoutMS, expected) => {
+      vi.useFakeTimers();
+      try {
+        render(
+          <SecretField
+            field={{
+              label: 'Token',
+              key: 'token',
+              type: 'secret',
+              modalCloseTimeoutMS,
+            }}
+            value=""
+            onChange={vi.fn()}
+          />,
+          { container: appRoot }
+        );
+
+        fireEvent.click(screen.getByRole('button', { name: 'Change' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+        act(() => vi.advanceTimersByTime(expected - 1));
+        expect(screen.queryByLabelText('Token')).toBeInTheDocument();
+        act(() => vi.advanceTimersByTime(2));
+        expect(screen.queryByLabelText('Token')).not.toBeInTheDocument();
+      } finally {
+        vi.useRealTimers();
+      }
     }
   );
 });
