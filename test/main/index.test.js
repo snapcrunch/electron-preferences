@@ -633,23 +633,25 @@ describe('ElectronPreferences (main process)', () => {
       expect(opts.webPreferences.preload).toContain('preload.js');
     });
 
-    it.fails(
-      'preserves webPreferences.devTools when debug is falsy (GH #227)',
-      () => {
-        const prefs = createPrefs({
-          debug: false,
-          browserWindowOverrides: {
-            webPreferences: {
-              devTools: true,
-            },
-          },
-        });
+    it('preserves webPreferences.devTools when debug is falsy (GH #227)', () => {
+      expect(
+        createPrefs({ debug: false }).getBrowserWindowOptions().webPreferences
+          .devTools
+      ).toBe(false);
 
-        expect(prefs.getBrowserWindowOptions().webPreferences.devTools).toBe(
-          true
-        );
-      }
-    );
+      const prefs = createPrefs({
+        debug: false,
+        browserWindowOverrides: {
+          webPreferences: {
+            devTools: true,
+          },
+        },
+      });
+
+      expect(prefs.getBrowserWindowOptions().webPreferences.devTools).toBe(
+        true
+      );
+    });
 
     it('creates window, applies menu, shows on ready-to-show, injects custom CSS & section tab on dom-ready, focuses on repeat show, and closes', async () => {
       const customCssPath = path.join(tempDir, 'custom.css');
