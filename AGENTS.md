@@ -140,7 +140,7 @@ Keep these in mind when upgrading dependencies, refactoring, or writing tests:
    - `fields/secret/index.jsx`: binds modal input to `this.value` (no getter exists; state is `this.state.updatedSecret`) and misspells `this.modalCloseTimeoutMs` (getter is `modalCloseTimeoutMS`) (#220).
    - `fields/list/index.jsx`: sets `selected` on `<option>` instead of controlling `<select value={...}>`, and never calls `ReactModal.setAppElement(...)` (#221).
    - `fields/slider/index.jsx`: treats `value={0}` as falsy (`this.props.value || this.min`) and truncates fractional `step` values via `Number.parseInt` (#228).
-   - Multiple field components (`ListField`, `DirectoryField`, `FileField`, `ColorField`, `CheckboxField`, `RadioField`) declare `PropTypes` for `value` that mismatch supported runtime types, and `HideableComponent`/`Group` are missing `children`/`groupId`/`allPreferences` `PropTypes` (#229).
-4. **Remaining stale dependencies (#222)**: `react-color` (unmaintained with React 18 peer warnings). Note: `eslint` is on `^9.39.5` (0 vulnerabilities) until `eslint-plugin-react` adds ESLint 10 peer support.
+   - Multiple field components (`ListField`, `DirectoryField`, `FileField`, `CheckboxField`, `RadioField`) declare `PropTypes` for `value` that mismatch supported runtime types, and `HideableComponent`/`Group` are missing `children`/`groupId`/`allPreferences` `PropTypes` (#229).
+4. **ESLint 9 pin**: `eslint` is kept on `^9.39.5` (0 vulnerabilities) until `eslint-plugin-react` adds ESLint 10 peer support.
 5. **Duplicate IPC channels**: `index.js` defines both `restoreDefaults` and `resetToDefaults` with identical behavior.
 6. **Security sensitivity**: `preload.js` uses `eval` for `serialize-javascript` deserialization, `fields/message/index.jsx` uses `dangerouslySetInnerHTML`, and `index.js` interpolates `config.css` / `section` into `executeJavaScript`. Be cautious not to weaken `contextIsolation` or expand untrusted input surfaces.

@@ -52,7 +52,7 @@ The library includes built-in support for the following field types:
 | `slider`          | `<input type="range"/>`                                                      |
 | `file`            | `<input type="file"/>`                                                       |
 | `accelerator`     | Keyboard shortcut input                                                      |
-| `color`           | Color picker input using simonwep/pickr                                      |
+| `color`           | Color picker input supporting `hex`, `rgb`, and `hsl` formats                |
 | `list`            | Ordered list with create/read/update/delete functionality                    |
 | `button`          | An IPC button to pass simple click events back to the main process           |
 | `message`         | Read-only HTML panel for displaying information                              |
@@ -238,6 +238,13 @@ Require a modifier (ctrl, alt, shift, meta) to be used in the accelerator shortc
 ### `checkbox`
 
 ### `color`
+##### `format`
+`'hex' | 'rgb' | 'hsl'`
+Controls the stored preference format and whether alpha selection is enabled:
+- `'hex'`: stores a hex string (e.g. `'#ff0000'`), alpha disabled.
+- `'rgb'`: stores `{ r, g, b, a }` (`r`, `g`, `b` in `0–255`, `a` in `0–1`), alpha enabled.
+- `'hsl'`: stores `{ h, s, l, a }` (`h` in `0–360`, `s`, `l`, `a` in `0–1`), alpha enabled.
+- If omitted, stores `{ hex, rgb, hsl, hsv, oldHue }` with alpha enabled.
 
 ### `dropdown`
 
