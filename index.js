@@ -10,7 +10,58 @@ const fs = require('fs');
 const crypto = require('crypto');
 const _ = require('lodash');
 const { EventEmitter2 } = require('eventemitter2');
-const jsonSerializer = require('serialize-javascript'); //also serializes functions etc.
+
+function stripHideFunction(entity, hideId, hideFunctions) {
+  const copy = { ...entity };
+  if (typeof copy.hideFunction === 'function') {
+    hideFunctions.set(hideId, copy.hideFunction);
+    copy._hideFunctionId = hideId;
+  }
+
+  delete copy.hideFunction;
+
+  return copy;
+}
+
+function prepareSectionsForIpc(sections) {
+  const hideFunctions = new Map();
+  const serializableSections = sections.map((section, sectionIdx) => {
+    const sectionCopy = stripHideFunction(
+      section,
+      `section:${sectionIdx}`,
+      hideFunctions
+    );
+
+    if (sectionCopy.form) {
+      sectionCopy.form = {
+        ...sectionCopy.form,
+        groups: (sectionCopy.form.groups || []).map((group, groupIdx) => {
+          const groupCopy = stripHideFunction(
+            group,
+            `group:${sectionIdx}:${groupIdx}`,
+            hideFunctions
+          );
+
+          if (Array.isArray(groupCopy.fields)) {
+            groupCopy.fields = groupCopy.fields.map((field, fieldIdx) =>
+              stripHideFunction(
+                field,
+                `field:${sectionIdx}:${groupIdx}:${fieldIdx}`,
+                hideFunctions
+              )
+            );
+          }
+
+          return groupCopy;
+        }),
+      };
+    }
+
+    return sectionCopy;
+  });
+
+  return { hideFunctions, serializableSections };
+}
 
 function readJsonFileSync(filePath) {
   let content = fs.readFileSync(filePath, 'utf8');
@@ -85,6 +136,12 @@ class ElectronPreferences extends EventEmitter2 {
       });
     }
 
+    const { hideFunctions, serializableSections } = prepareSectionsForIpc(
+      options.sections
+    );
+    this._hideFunctions = hideFunctions;
+    this._serializableSections = serializableSections;
+
     if (!this.dataStore) {
       throw new Error("The 'dataStore' option is required.");
     }
@@ -139,7 +196,29 @@ class ElectronPreferences extends EventEmitter2 {
     });
 
     ipcMain.on('getSections', (event) => {
-      event.returnValue = jsonSerializer(this.options.sections);
+      event.returnValue = _.cloneDeep(this._serializableSections);
+    });
+
+    ipcMain.on('evaluateHideFunctions', (event, prefs) => {
+      const hiddenMap = {};
+      const inputPrefs =
+        prefs && typeof prefs === 'object' ? prefs : this.preferences;
+
+      for (const [id, fn] of this._hideFunctions.entries()) {
+        try {
+          hiddenMap[id] = Boolean(fn(_.cloneDeep(inputPrefs)));
+        } catch (error) {
+          console.error(
+            "Seems like there's an error within your hideFunction. Please investigate: " +
+              error.message,
+            error
+          );
+          console.error('These were the current preferences: ', inputPrefs);
+          hiddenMap[id] = false;
+        }
+      }
+
+      event.returnValue = hiddenMap;
     });
 
     ipcMain.on('restoreDefaults', (_) => {

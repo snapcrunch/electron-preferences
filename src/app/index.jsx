@@ -33,6 +33,28 @@ for (const section of sections) {
   }
 }
 
+const hasMainHideFunctions = (sectionList) =>
+  sectionList.some(
+    (section) =>
+      typeof section._hideFunctionId === 'string' ||
+      (section.form?.groups || []).some(
+        (group) =>
+          typeof group._hideFunctionId === 'string' ||
+          (group.fields || []).some(
+            (field) => typeof field._hideFunctionId === 'string'
+          )
+      )
+  );
+
+const shouldEvaluateHideFunctions =
+  typeof api.evaluateHideFunctions === 'function' &&
+  hasMainHideFunctions(sections);
+
+const getHiddenMap = (currentPreferences) =>
+  shouldEvaluateHideFunctions
+    ? api.evaluateHideFunctions(currentPreferences) || {}
+    : {};
+
 class App extends React.Component {
   constructor(props) {
     super(props);
@@ -40,6 +62,7 @@ class App extends React.Component {
       sections,
       activeSection: sections[0].id,
       preferences,
+      hiddenMap: getHiddenMap(preferences),
     };
   }
 
@@ -66,6 +89,7 @@ class App extends React.Component {
 
     this.setState({
       preferences,
+      hiddenMap: getHiddenMap(preferences),
     });
 
     savePreferencesDebounced(preferences);

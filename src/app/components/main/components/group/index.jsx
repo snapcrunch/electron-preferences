@@ -54,6 +54,7 @@ class Group extends React.Component {
             field={field}
             key={idx}
             allPreferences={allPreferences}
+            hiddenMap={this.props.hiddenMap}
           >
             <Field
               field={field}
@@ -105,6 +106,7 @@ Group.propTypes = {
   preferences: PropTypes.object,
   group: PropTypes.object,
   onFieldChange: PropTypes.func,
+  hiddenMap: PropTypes.object,
 };
 
 export default Group;

@@ -83,10 +83,10 @@ misc/
 
 ### IPC Channels
 
-- **Renderer → Main (sync)**: `getSections`, `getPreferences`, `getDefaults`, `getConfig`, `showOpenDialog`, `encrypt`, `decrypt` (`decrypt` is handled in `index.js` for host app preloads like `example/preload.js`, not exposed in library `preload.js`).
+- **Renderer → Main (sync)**: `getSections`, `evaluateHideFunctions`, `getPreferences`, `getDefaults`, `getConfig`, `showOpenDialog`, `encrypt`, `decrypt` (`decrypt` is handled in `index.js` for host app preloads like `example/preload.js`, not exposed in library `preload.js`).
 - **Renderer → Main (async / sync-compatible)**: `setPreferences` (sets `event.returnValue = null`, triggers `save()`, `broadcast()`, and emits `'save'`), `sendButtonClick`, `showPreferences`, `closePreferences`, `restoreDefaults`, `resetToDefaults`.
 - **Main → All Renderers**: `preferencesUpdated` (sent by `broadcast()` to all `webContents`; exposed via `api.onPreferencesUpdated` in `preload.js`).
-- **Function serialization**: `getSections` serializes `options.sections` with `serialize-javascript` so `hideFunction` callbacks survive IPC; `preload.js` deserializes them via `eval('(' + serializedJavascript + ')')`.
+- **Conditional visibility (`hideFunction`)**: `index.js` keeps section/group/field `hideFunction` callbacks in a main-process `Map`, strips functions from `getSections` (tagging entries with `_hideFunctionId`), and evaluates them in the main process via `evaluateHideFunctions(preferences)` without `eval` or `serialize-javascript`. `HideableComponent` checks `hiddenMap[_hideFunctionId]` first and falls back to `field.hideFunction` for standalone component usage/tests.
 
 ### Field System (`src/app/components/main/components/group/`)
 
@@ -143,4 +143,4 @@ Keep these in mind when upgrading dependencies, refactoring, or writing tests:
    - Multiple field components (`ListField`, `DirectoryField`, `FileField`, `CheckboxField`, `RadioField`) declare `PropTypes` for `value` that mismatch supported runtime types, and `HideableComponent`/`Group` are missing `children`/`groupId`/`allPreferences` `PropTypes` (#229).
 4. **ESLint 9 pin**: `eslint` is kept on `^9.39.5` (0 vulnerabilities) until `eslint-plugin-react` adds ESLint 10 peer support.
 5. **Duplicate IPC channels**: `index.js` defines both `restoreDefaults` and `resetToDefaults` with identical behavior.
-6. **Security sensitivity**: `preload.js` uses `eval` for `serialize-javascript` deserialization, `fields/message/index.jsx` uses `dangerouslySetInnerHTML`, and `index.js` interpolates `config.css` / `section` into `executeJavaScript`. Be cautious not to weaken `contextIsolation` or expand untrusted input surfaces.
+6. **Security sensitivity**: `fields/message/index.jsx` uses `dangerouslySetInnerHTML` and `index.js` interpolates `config.css` / `section` into `executeJavaScript` (tracked in #224). Be cautious not to weaken `contextIsolation` or expand untrusted input surfaces.

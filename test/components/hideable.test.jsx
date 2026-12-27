@@ -66,4 +66,35 @@ describe('HideableComponent', () => {
     expect(screen.getByText('Fallback Content')).toBeInTheDocument();
     expect(errorSpy).toHaveBeenCalled();
   });
+
+  it('uses main-process hiddenMap when _hideFunctionId is present', () => {
+    const field = {
+      key: 'gender',
+      _hideFunctionId: 'field:0:0:1',
+    };
+
+    const { rerender } = render(
+      <HideableComponent
+        field={field}
+        allPreferences={{}}
+        hiddenMap={{ 'field:0:0:1': true }}
+      >
+        <div>Hidden Via Main</div>
+      </HideableComponent>
+    );
+
+    expect(screen.queryByText('Hidden Via Main')).not.toBeInTheDocument();
+
+    rerender(
+      <HideableComponent
+        field={field}
+        allPreferences={{}}
+        hiddenMap={{ 'field:0:0:1': false }}
+      >
+        <div>Hidden Via Main</div>
+      </HideableComponent>
+    );
+
+    expect(screen.getByText('Hidden Via Main')).toBeInTheDocument();
+  });
 });

@@ -525,7 +525,7 @@ describe('ElectronPreferences (main process)', () => {
   });
 
   describe('IPC handlers', () => {
-    it('serves config, defaults, preferences, and serialized sections over sync IPC', () => {
+    it('serves config, defaults, preferences, and plain structured sections over sync IPC without functions', () => {
       const prefs = createPrefs();
 
       expect(electronMock.ipcMain.emitSync('getConfig')).toEqual(prefs.config);
@@ -536,9 +536,106 @@ describe('ElectronPreferences (main process)', () => {
         prefs.preferences
       );
 
-      const serializedSections = electronMock.ipcMain.emitSync('getSections');
-      expect(typeof serializedSections).toBe('string');
-      expect(serializedSections).toContain('hideFunction');
+      const sections = electronMock.ipcMain.emitSync('getSections');
+      expect(Array.isArray(sections)).toBe(true);
+      expect(sections).toHaveLength(2);
+      expect(sections[0].id).toBe('about');
+      expect(sections[0]._hideFunctionId).toBeUndefined();
+      expect(sections[1].id).toBe('theme');
+      expect(sections[1].hideFunction).toBeUndefined();
+      expect(sections[1]._hideFunctionId).toBe('section:1');
+      // Original options.sections retains its hideFunction in main process
+      expect(typeof prefs.options.sections[1].hideFunction).toBe('function');
+    });
+
+    it('evaluates section, group, and field hideFunctions in main process including closures and error fallback', () => {
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      let featureFlagEnabled = false;
+
+      const prefs = createPrefs({
+        sections: [
+          {
+            id: 'general',
+            label: 'General',
+            hideFunction: () => !featureFlagEnabled,
+            form: {
+              groups: [
+                {
+                  label: 'Conditional Group',
+                  hideFunction: (p) => {
+                    // Attempted mutation should not affect other hideFunctions or stored preferences
+                    p.about.firstName = 'Mutated';
+                    return p.general?.hideGroup === true;
+                  },
+                  fields: [
+                    {
+                      label: 'Secret Option',
+                      key: 'secretOption',
+                      type: 'text',
+                      hideFunction: (p) => p.about?.firstName !== 'Ada',
+                    },
+                    {
+                      label: 'Broken Field',
+                      key: 'broken',
+                      type: 'text',
+                      hideFunction: () => {
+                        throw new Error('broken hideFunction');
+                      },
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      });
+
+      const sections = electronMock.ipcMain.emitSync('getSections');
+      expect(sections[0]._hideFunctionId).toBe('section:0');
+      expect(sections[0].form.groups[0]._hideFunctionId).toBe('group:0:0');
+      expect(sections[0].form.groups[0].fields[0]._hideFunctionId).toBe(
+        'field:0:0:0'
+      );
+      expect(sections[0].form.groups[0].fields[1]._hideFunctionId).toBe(
+        'field:0:0:1'
+      );
+      expect(sections[0].form.groups[0].fields[0].hideFunction).toBeUndefined();
+
+      const firstEval = electronMock.ipcMain.emitSync('evaluateHideFunctions', {
+        about: { firstName: 'Ada' },
+        general: { hideGroup: true },
+      });
+      expect(firstEval).toEqual({
+        'section:0': true,
+        'group:0:0': true,
+        'field:0:0:0': false,
+        'field:0:0:1': false,
+      });
+      expect(prefs.value('about.firstName')).toBe('Ada');
+      expect(errorSpy).toHaveBeenCalled();
+
+      // Closure variable change in main process is reflected immediately
+      featureFlagEnabled = true;
+      errorSpy.mockClear();
+      const secondEval = electronMock.ipcMain.emitSync(
+        'evaluateHideFunctions',
+        {
+          about: { firstName: 'Grace' },
+          general: { hideGroup: false },
+        }
+      );
+      expect(secondEval).toEqual({
+        'section:0': false,
+        'group:0:0': false,
+        'field:0:0:0': true,
+        'field:0:0:1': false,
+      });
+
+      // Omitting preferences argument falls back to current stored preferences
+      const fallbackEval = electronMock.ipcMain.emitSync(
+        'evaluateHideFunctions'
+      );
+      expect(fallbackEval['field:0:0:0']).toBe(false);
     });
 
     it('handles setPreferences by saving, broadcasting, emitting frozen save payload, and returning null', () => {
