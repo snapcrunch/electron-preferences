@@ -25,6 +25,7 @@ export function createElectronMock() {
     constructor(isDestroyedFn = () => false) {
       super();
       this._windowOpenHandler = null;
+      this.on = vi.fn((event, listener) => super.on(event, listener));
       this.openDevTools = vi.fn();
       this.executeJavaScript = vi.fn().mockResolvedValue(0);
       this.insertCSS = vi.fn().mockResolvedValue('css-key');

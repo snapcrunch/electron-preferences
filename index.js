@@ -639,14 +639,21 @@ class ElectronPreferences extends EventEmitter2 {
     };
 
     const defaultWebPreferences = {
-      enableRemoteModule: false,
-      preload: path.join(__dirname, './preload.js'),
       devTools: this.options.debug,
     };
 
     const unOverridableWebPreferences = {
       contextIsolation: true,
       nodeIntegration: false,
+      nodeIntegrationInWorker: false,
+      nodeIntegrationInSubFrames: false,
+      sandbox: true,
+      webviewTag: false,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+      enableRemoteModule: false,
+      navigateOnDragDrop: false,
+      preload: path.join(__dirname, './preload.js'),
       devTools: this.options.debug ? true : undefined,
     };
 
@@ -731,7 +738,15 @@ class ElectronPreferences extends EventEmitter2 {
 
     win.webContents.on('will-navigate', (event, navigationUrl) => {
       event.preventDefault();
-      openExternalIfAllowed(navigationUrl);
+      const targetUrl =
+        typeof event?.url === 'string' ? event.url : navigationUrl;
+      openExternalIfAllowed(targetUrl);
+    });
+
+    win.webContents.on('will-frame-navigate', (event) => {
+      if (!event?.isMainFrame) {
+        event.preventDefault();
+      }
     });
 
     win.webContents.on('will-redirect', (event) => {
