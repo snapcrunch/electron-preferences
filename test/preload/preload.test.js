@@ -38,6 +38,7 @@ describe('preload bridge (preload.js)', () => {
       'getPreferences',
       'getSections',
       'onPreferencesUpdated',
+      'onSelectSection',
       'sendButtonClick',
       'setPreferences',
       'showOpenDialog',
@@ -136,5 +137,43 @@ describe('preload bridge (preload.js)', () => {
 
     expect(handler).toHaveBeenCalledTimes(1);
     expect(handler).toHaveBeenCalledWith({ a: 2 });
+  });
+
+  it('buffers selectSection events arriving before onSelectSection registration and supports unsubscribing', () => {
+    electronMock.ipcRenderer.emitFromMain('selectSection', 'notes');
+
+    const handler = vi.fn();
+    const unsubscribe = api.onSelectSection(handler);
+
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(handler).toHaveBeenCalledWith('notes');
+
+    electronMock.ipcRenderer.emitFromMain('selectSection', 'about');
+    expect(handler).toHaveBeenCalledTimes(2);
+    expect(handler).toHaveBeenLastCalledWith('about');
+
+    unsubscribe();
+    electronMock.ipcRenderer.emitFromMain('selectSection', 'theme');
+    expect(handler).toHaveBeenCalledTimes(2);
+
+    // Buffered event while unsubscribed flushes to the next subscriber
+    const nextHandler = vi.fn();
+    const unsubscribeNext = api.onSelectSection(nextHandler);
+    expect(nextHandler).toHaveBeenCalledTimes(1);
+    expect(nextHandler).toHaveBeenCalledWith('theme');
+
+    // Non-function input does not clobber the active subscriber
+    const noopUnsubscribe = api.onSelectSection(null);
+    expect(() => noopUnsubscribe()).not.toThrow();
+    electronMock.ipcRenderer.emitFromMain('selectSection', 'notes');
+    expect(nextHandler).toHaveBeenCalledTimes(2);
+    expect(nextHandler).toHaveBeenLastCalledWith('notes');
+
+    // Stale unsubscribe from an earlier handler does not remove the newer subscriber
+    unsubscribe();
+    electronMock.ipcRenderer.emitFromMain('selectSection', 'about');
+    expect(nextHandler).toHaveBeenCalledTimes(3);
+
+    unsubscribeNext();
   });
 });

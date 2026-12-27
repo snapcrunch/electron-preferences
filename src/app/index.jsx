@@ -67,6 +67,25 @@ class App extends React.Component {
       preferences,
       hiddenMap: getHiddenMap(preferences),
     };
+    this._unsubscribeSelectSection = null;
+  }
+
+  componentDidMount() {
+    if (typeof api.onSelectSection === 'function') {
+      this._unsubscribeSelectSection = api.onSelectSection((sectionId) => {
+        const latestHiddenMap = shouldEvaluateHideFunctions
+          ? getHiddenMap(this.state.preferences)
+          : this.state.hiddenMap;
+        this.onSelectSection(sectionId, latestHiddenMap);
+      });
+    }
+  }
+
+  componentWillUnmount() {
+    if (typeof this._unsubscribeSelectSection === 'function') {
+      this._unsubscribeSelectSection();
+      this._unsubscribeSelectSection = null;
+    }
   }
 
   render() {
@@ -81,10 +100,53 @@ class App extends React.Component {
     );
   }
 
-  onSelectSection(sectionId) {
-    this.setState({
-      activeSection: sectionId,
-    });
+  onSelectSection(sectionId, hiddenMap = this.state.hiddenMap) {
+    const hasUpdatedHiddenMap = hiddenMap !== this.state.hiddenMap;
+    const targetSection = this.state.sections.find(
+      (section) => section.id === sectionId
+    );
+    if (!targetSection) {
+      if (hasUpdatedHiddenMap) {
+        this.setState({ hiddenMap });
+      }
+      return;
+    }
+
+    if (
+      typeof targetSection._hideFunctionId === 'string' &&
+      hiddenMap &&
+      Object.prototype.hasOwnProperty.call(
+        hiddenMap,
+        targetSection._hideFunctionId
+      )
+    ) {
+      if (hiddenMap[targetSection._hideFunctionId]) {
+        if (hasUpdatedHiddenMap) {
+          this.setState({ hiddenMap });
+        }
+        return;
+      }
+    } else if (typeof targetSection.hideFunction === 'function') {
+      try {
+        if (targetSection.hideFunction(this.state.preferences)) {
+          if (hasUpdatedHiddenMap) {
+            this.setState({ hiddenMap });
+          }
+          return;
+        }
+      } catch (error) {
+        console.error(
+          `Seems like there's an error within your hideFunction for section '${sectionId}'. Please investigate: ${error?.message ?? error}`,
+          error
+        );
+      }
+    }
+
+    this.setState(
+      hasUpdatedHiddenMap
+        ? { activeSection: sectionId, hiddenMap }
+        : { activeSection: sectionId }
+    );
   }
 
   onFieldChange(key, value) {
