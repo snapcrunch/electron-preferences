@@ -865,8 +865,13 @@ describe('ElectronPreferences (main process)', () => {
         webviewTag: true,
         webSecurity: false,
         allowRunningInsecureContent: true,
+        experimentalFeatures: true,
+        plugins: true,
         enableRemoteModule: true,
         navigateOnDragDrop: true,
+        enableBlinkFeatures: 'ExecCommandInJavaScript',
+        additionalArguments: ['--custom-flag'],
+        commandLineSwitches: ['--no-sandbox'],
         preload: '/tmp/custom-preload.js',
       };
 
@@ -896,12 +901,17 @@ describe('ElectronPreferences (main process)', () => {
         webviewTag: false,
         webSecurity: true,
         allowRunningInsecureContent: false,
+        experimentalFeatures: false,
+        plugins: false,
         enableRemoteModule: false,
         navigateOnDragDrop: false,
         preload: path.resolve(__dirname, '../../preload.js'),
       };
 
       expect(opts.webPreferences).toMatchObject(expectedLocked);
+      expect(opts.webPreferences).not.toHaveProperty('enableBlinkFeatures');
+      expect(opts.webPreferences).not.toHaveProperty('additionalArguments');
+      expect(opts.webPreferences).not.toHaveProperty('commandLineSwitches');
 
       // Direct options.webPreferences without browserWindowOverrides also cannot weaken protections
       const directPrefs = createPrefs({
@@ -909,6 +919,15 @@ describe('ElectronPreferences (main process)', () => {
       });
       const directOpts = directPrefs.getBrowserWindowOptions();
       expect(directOpts.webPreferences).toMatchObject(expectedLocked);
+      expect(directOpts.webPreferences).not.toHaveProperty(
+        'enableBlinkFeatures'
+      );
+      expect(directOpts.webPreferences).not.toHaveProperty(
+        'additionalArguments'
+      );
+      expect(directOpts.webPreferences).not.toHaveProperty(
+        'commandLineSwitches'
+      );
     });
 
     it.fails(
@@ -1427,6 +1446,7 @@ describe('ElectronPreferences (main process)', () => {
       );
 
       expect(cspMetas).toHaveLength(1);
+      expect(dom.window.document.head.contains(cspMetas[0])).toBe(true);
       const csp = cspMetas[0].getAttribute('content') || '';
       const directives = {};
       for (const part of csp

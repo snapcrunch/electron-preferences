@@ -651,6 +651,8 @@ class ElectronPreferences extends EventEmitter2 {
       webviewTag: false,
       webSecurity: true,
       allowRunningInsecureContent: false,
+      experimentalFeatures: false,
+      plugins: false,
       enableRemoteModule: false,
       navigateOnDragDrop: false,
       preload: path.join(__dirname, './preload.js'),
@@ -671,6 +673,9 @@ class ElectronPreferences extends EventEmitter2 {
       browserWindowOptions.webPreferences,
       unOverridableWebPreferences
     );
+    delete browserWindowOptions.webPreferences.enableBlinkFeatures;
+    delete browserWindowOptions.webPreferences.additionalArguments;
+    delete browserWindowOptions.webPreferences.commandLineSwitches;
 
     return browserWindowOptions;
   }
