@@ -9,9 +9,20 @@ import {
   HslaColorPicker,
 } from 'react-colorful';
 
-const DEFAULT_HEX = '#fff';
+const DEFAULT_HEX = '#ffffff';
 const DEFAULT_RGBA = { r: 255, g: 255, b: 255, a: 1 };
 const DEFAULT_HSLA = { h: 0, s: 0, l: 1, a: 1 };
+const HEX_RE = /^#?([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+const RGBA_STRING_RE =
+  /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)$/i;
+const UNSUPPORTED_CSS_COLOR_KEYWORDS = new Set([
+  'inherit',
+  'initial',
+  'unset',
+  'revert',
+  'revert-layer',
+  'currentcolor',
+]);
 
 function clamp(value, min, max) {
   return Math.min(Math.max(value, min), max);
@@ -22,25 +33,62 @@ function round(value, decimals = 0) {
   return Math.round(value * factor) / factor;
 }
 
-function hexToRgba(hex) {
-  if (typeof hex !== 'string') {
-    return { ...DEFAULT_RGBA };
+function parseRgbaString(value) {
+  if (typeof value !== 'string') {
+    return null;
   }
 
-  const cleaned = hex.trim().replace(/^#/, '');
-
-  if (/^[0-9a-f]{3,4}$/i.test(cleaned)) {
-    const r = Number.parseInt(cleaned[0] + cleaned[0], 16);
-    const g = Number.parseInt(cleaned[1] + cleaned[1], 16);
-    const b = Number.parseInt(cleaned[2] + cleaned[2], 16);
-    const a =
-      cleaned.length === 4
-        ? round(Number.parseInt(cleaned[3] + cleaned[3], 16) / 255, 2)
-        : 1;
-    return { r, g, b, a };
+  const match = RGBA_STRING_RE.exec(value.trim());
+  if (!match) {
+    return null;
   }
 
-  if (/^[0-9a-f]{6}([0-9a-f]{2})?$/i.test(cleaned)) {
+  const r = Number(match[1]);
+  const g = Number(match[2]);
+  const b = Number(match[3]);
+  const a = match[4] === undefined ? 1 : Number(match[4]);
+
+  if (
+    !Number.isFinite(r) ||
+    !Number.isFinite(g) ||
+    !Number.isFinite(b) ||
+    !Number.isFinite(a)
+  ) {
+    return null;
+  }
+
+  return {
+    r: clamp(Math.round(r), 0, 255),
+    g: clamp(Math.round(g), 0, 255),
+    b: clamp(Math.round(b), 0, 255),
+    a: clamp(a, 0, 1),
+  };
+}
+
+function parseColorStringToRgba(value) {
+  if (typeof value !== 'string') {
+    return null;
+  }
+
+  const trimmed = value.trim();
+  if (!trimmed || UNSUPPORTED_CSS_COLOR_KEYWORDS.has(trimmed.toLowerCase())) {
+    return null;
+  }
+
+  if (HEX_RE.test(trimmed)) {
+    const cleaned = trimmed.replace(/^#/, '');
+
+    if (cleaned.length === 3 || cleaned.length === 4) {
+      const r = Number.parseInt(cleaned[0] + cleaned[0], 16);
+      const g = Number.parseInt(cleaned[1] + cleaned[1], 16);
+      const b = Number.parseInt(cleaned[2] + cleaned[2], 16);
+      const a =
+        cleaned.length === 4
+          ? round(Number.parseInt(cleaned[3] + cleaned[3], 16) / 255, 2)
+          : 1;
+      return { r, g, b, a };
+    }
+
     const r = Number.parseInt(cleaned.slice(0, 2), 16);
     const g = Number.parseInt(cleaned.slice(2, 4), 16);
     const b = Number.parseInt(cleaned.slice(4, 6), 16);
@@ -51,7 +99,44 @@ function hexToRgba(hex) {
     return { r, g, b, a };
   }
 
-  return { ...DEFAULT_RGBA };
+  const directRgba = parseRgbaString(trimmed);
+  if (directRgba) {
+    return directRgba;
+  }
+
+  // Renderer-only fallback: let the browser CSS engine resolve named colors,
+  // hsl()/hsla(), modern rgb() syntax, and transparent.
+  if (
+    typeof document !== 'undefined' &&
+    typeof window !== 'undefined' &&
+    typeof window.getComputedStyle === 'function'
+  ) {
+    const probe = document.createElement('span');
+    probe.style.display = 'none';
+    probe.style.setProperty('color', trimmed, 'important');
+
+    if (!probe.style.color) {
+      return null;
+    }
+
+    const mountTarget = document.body || document.documentElement;
+    if (!mountTarget) {
+      return null;
+    }
+
+    mountTarget.appendChild(probe);
+    try {
+      return parseRgbaString(window.getComputedStyle(probe).color);
+    } finally {
+      probe.remove();
+    }
+  }
+
+  return null;
+}
+
+function hexToRgba(hex) {
+  return parseColorStringToRgba(hex) || { ...DEFAULT_RGBA };
 }
 
 function rgbaToHex({ r, g, b }) {
@@ -88,6 +173,47 @@ function rgbaToHsla({ r, g, b, a = 1 }) {
     s: round(s, 4),
     l: round(l, 4),
     a: clamp(Number.isFinite(a) ? a : 1, 0, 1),
+  };
+}
+
+function rgbaToHsva({ r, g, b, a = 1 }) {
+  const rn = clamp(r, 0, 255) / 255;
+  const gn = clamp(g, 0, 255) / 255;
+  const bn = clamp(b, 0, 255) / 255;
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  const delta = max - min;
+
+  let h = 0;
+  const s = max === 0 ? 0 : delta / max;
+  const v = max;
+
+  if (delta !== 0) {
+    if (max === rn) {
+      h = ((gn - bn) / delta + (gn < bn ? 6 : 0)) * 60;
+    } else if (max === gn) {
+      h = ((bn - rn) / delta + 2) * 60;
+    } else {
+      h = ((rn - gn) / delta + 4) * 60;
+    }
+  }
+
+  return {
+    h: round(h, 2),
+    s: round(s, 4),
+    v: round(v, 4),
+    a: clamp(Number.isFinite(a) ? a : 1, 0, 1),
+  };
+}
+
+function buildDefaultColorPayload(rgba) {
+  const hsl = rgbaToHsla(rgba);
+  return {
+    hex: rgbaToHex(rgba),
+    rgb: rgba,
+    hsl,
+    hsv: rgbaToHsva(rgba),
+    oldHue: hsl.h,
   };
 }
 
@@ -368,7 +494,7 @@ class ColorField extends React.Component {
   }
 
   handleHexChange(hex) {
-    return this.props.onChange(hex.toLowerCase());
+    return this.props.onChange(rgbaToHex(hexToRgba(hex)));
   }
 
   handleRgbaChange(rgba) {
@@ -405,40 +531,33 @@ class ColorField extends React.Component {
       a: clamp(rgba.a, 0, 1),
     };
 
-    return this.props.onChange({
-      hex: rgbaToHex(normalized),
-      rgb: normalized,
-      hsl: rgbaToHsla(normalized),
-    });
+    return this.props.onChange(buildDefaultColorPayload(normalized));
   }
 
   handleDefaultHexChange(hex) {
-    const normalizedHex = hex.toLowerCase();
     const rgba = {
-      ...hexToRgba(normalizedHex),
+      ...hexToRgba(hex),
       a: this.rgbaValue.a,
     };
 
-    return this.props.onChange({
-      hex: normalizedHex,
-      rgb: rgba,
-      hsl: rgbaToHsla(rgba),
-    });
+    return this.props.onChange(buildDefaultColorPayload(rgba));
   }
 
   handleChannelChange(channel, rawValue, min, max) {
-    this.setState({ editingChannel: { channel, text: rawValue } });
-
     if (rawValue === '' || rawValue === '-' || rawValue === '.') {
+      this.setState({ editingChannel: { channel, text: rawValue } });
       return;
     }
 
     const parsed = Number(rawValue);
     if (!Number.isFinite(parsed)) {
+      this.setState({ editingChannel: { channel, text: rawValue } });
       return;
     }
 
     const clamped = clamp(parsed, min, max);
+    const displayText = clamped !== parsed ? String(clamped) : rawValue;
+    this.setState({ editingChannel: { channel, text: displayText } });
 
     if (this.format === 'rgb') {
       const next = {
@@ -489,11 +608,15 @@ class ColorField extends React.Component {
 
   get hexValue() {
     if (typeof this.value === 'string') {
-      return this.value;
+      const parsed = parseColorStringToRgba(this.value);
+      return rgbaToHex(parsed || DEFAULT_RGBA);
     }
 
     if (this.value && typeof this.value.hex === 'string') {
-      return this.value.hex;
+      const parsed = parseColorStringToRgba(this.value.hex);
+      if (parsed) {
+        return rgbaToHex(parsed);
+      }
     }
 
     return rgbaToHex(normalizeRgba(this.value));
@@ -537,12 +660,10 @@ class ColorField extends React.Component {
         break;
       }
 
-      default:
-        if (this.value && typeof this.value === 'object' && this.value.hex) {
-          style = this.value.hex;
-        } else if (typeof this.props.value === 'string') {
-          style = this.props.value;
-        }
+      default: {
+        const { r, g, b, a } = this.rgbaValue;
+        style = a < 1 ? `rgba(${r}, ${g}, ${b}, ${a})` : this.hexValue;
+      }
     }
 
     return { background: style };

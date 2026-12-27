@@ -244,7 +244,7 @@ Controls the stored preference format and whether alpha selection is enabled:
 - `'hex'`: stores a hex string (e.g. `'#ff0000'`), alpha disabled.
 - `'rgb'`: stores `{ r, g, b, a }` (`r`, `g`, `b` in `0–255`, `a` in `0–1`), alpha enabled.
 - `'hsl'`: stores `{ h, s, l, a }` (`h` in `0–360`, `s`, `l`, `a` in `0–1`), alpha enabled.
-- If omitted, stores `{ hex, rgb, hsl }` with alpha enabled.
+- If omitted, stores `{ hex, rgb, hsl, hsv, oldHue }` with alpha enabled.
 
 ### `dropdown`
 

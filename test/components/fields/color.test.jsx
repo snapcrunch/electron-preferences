@@ -72,7 +72,7 @@ describe('ColorField', () => {
         background: '#123456',
       });
 
-      // Fallback when value is omitted for rgb/hsl
+      // Fallback when value is omitted for rgb/hsl/default
       rerender(
         <ColorField
           field={{
@@ -86,6 +86,28 @@ describe('ColorField', () => {
       );
       expect(container.querySelector('.color')).toHaveStyle({
         background: 'rgba(255, 255, 255, 1)',
+      });
+
+      rerender(
+        <ColorField
+          field={{ label: 'Accent', key: 'accent', type: 'color' }}
+          onChange={vi.fn()}
+        />
+      );
+      expect(container.querySelector('.color')).toHaveStyle({
+        background: '#ffffff',
+      });
+
+      // Default format swatch preserves alpha when a < 1
+      rerender(
+        <ColorField
+          field={{ label: 'Accent', key: 'accent', type: 'color' }}
+          value={{ hex: '#ff0000', rgb: { r: 255, g: 0, b: 0, a: 0.5 } }}
+          onChange={vi.fn()}
+        />
+      );
+      expect(container.querySelector('.color')).toHaveStyle({
+        background: 'rgba(255, 0, 0, 0.5)',
       });
 
       expect(errorSpy).not.toHaveBeenCalled();
@@ -156,6 +178,10 @@ describe('ColorField', () => {
     fireEvent.change(hexInput, { target: { value: '#AABBCC' } });
     expect(onChange).toHaveBeenLastCalledWith('#aabbcc');
 
+    // Expands 3-digit shorthand hex to 6-digit lowercase #rrggbb
+    fireEvent.change(hexInput, { target: { value: 'abc' } });
+    expect(onChange).toHaveBeenLastCalledWith('#aabbcc');
+
     // Keyboard interaction on the Hue slider emits a hex string
     const hueSlider = screen.getByRole('slider', { name: 'Hue' });
     fireEvent.keyDown(hueSlider, { keyCode: 39 });
@@ -189,9 +215,14 @@ describe('ColorField', () => {
     fireEvent.change(redInput, { target: { value: '128' } });
     expect(onChange).toHaveBeenLastCalledWith({ r: 128, g: 20, b: 30, a: 0.5 });
 
-    // Clamps out-of-range values
+    // Clamps out-of-range values and reflects clamped value in the input
     fireEvent.change(redInput, { target: { value: '300' } });
     expect(onChange).toHaveBeenLastCalledWith({ r: 255, g: 20, b: 30, a: 0.5 });
+    expect(redInput).toHaveValue(255);
+
+    fireEvent.change(redInput, { target: { value: '-10' } });
+    expect(onChange).toHaveBeenLastCalledWith({ r: 0, g: 20, b: 30, a: 0.5 });
+    expect(redInput).toHaveValue(0);
 
     // Transient empty input does not emit invalid value; blur resets display
     const callsBeforeEmpty = onChange.mock.calls.length;
@@ -291,7 +322,7 @@ describe('ColorField', () => {
     expect(lastPayload.a).toBe(1);
   });
 
-  it('emits combined { hex, rgb, hsl } object when field.format is omitted', () => {
+  it('emits combined { hex, rgb, hsl, hsv, oldHue } object when field.format is omitted and normalizes shorthand hex', () => {
     const onChange = vi.fn();
     const { container } = render(
       <ColorField
@@ -309,10 +340,142 @@ describe('ColorField', () => {
     const hexInput = screen.getByLabelText('Hex color');
     fireEvent.change(hexInput, { target: { value: '#00ff00' } });
 
-    expect(onChange).toHaveBeenCalledWith({
+    expect(onChange).toHaveBeenLastCalledWith({
       hex: '#00ff00',
       rgb: { r: 0, g: 255, b: 0, a: 0.5 },
       hsl: { h: 120, s: 1, l: 0.5, a: 0.5 },
+      hsv: { h: 120, s: 1, v: 1, a: 0.5 },
+      oldHue: 120,
     });
+
+    // Shorthand hex expands to 6-digit #rrggbb while preserving alpha
+    fireEvent.change(hexInput, { target: { value: 'abc' } });
+    expect(onChange).toHaveBeenLastCalledWith({
+      hex: '#aabbcc',
+      rgb: { r: 170, g: 187, b: 204, a: 0.5 },
+      hsl: { h: 210, s: 0.25, l: 0.7333, a: 0.5 },
+      hsv: { h: 210, s: 0.1667, v: 0.8, a: 0.5 },
+      oldHue: 210,
+    });
+
+    // Visual Hue slider also emits the full shape with hsv and oldHue
+    const hueSlider = screen.getByRole('slider', { name: 'Hue' });
+    fireEvent.keyDown(hueSlider, { keyCode: 39 });
+    expect(onChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        hex: expect.stringMatching(/^#[0-9a-f]{6}$/),
+        rgb: expect.objectContaining({ a: 0.5 }),
+        hsl: expect.objectContaining({ a: 0.5 }),
+        hsv: expect.objectContaining({
+          h: expect.any(Number),
+          s: expect.any(Number),
+          v: expect.any(Number),
+          a: 0.5,
+        }),
+        oldHue: expect.any(Number),
+      })
+    );
+  });
+
+  it('never emits an invalid hex for non-hex CSS color strings and parses them across formats', () => {
+    const onChange = vi.fn();
+    const { container, rerender } = render(
+      <ColorField
+        field={{
+          label: 'Named Color',
+          key: 'namedColor',
+          type: 'color',
+          format: 'hex',
+        }}
+        value="red"
+        onChange={onChange}
+      />
+    );
+
+    expect(container.querySelector('.color')).toHaveStyle({
+      background: '#ff0000',
+    });
+
+    fireEvent.click(container.querySelector('.color-swatch'));
+    expect(screen.getByLabelText('Hex color')).toHaveValue('#ff0000');
+
+    const hueSlider = screen.getByRole('slider', { name: 'Hue' });
+    fireEvent.keyDown(hueSlider, { keyCode: 39 });
+    expect(onChange).toHaveBeenLastCalledWith(
+      expect.stringMatching(/^#[0-9a-f]{6}$/)
+    );
+
+    // rgb() string in hex format
+    rerender(
+      <ColorField
+        field={{
+          label: 'Named Color',
+          key: 'namedColor',
+          type: 'color',
+          format: 'hex',
+        }}
+        value="rgb(0, 128, 255)"
+        onChange={onChange}
+      />
+    );
+    expect(screen.getByLabelText('Hex color')).toHaveValue('#0080ff');
+
+    // Invalid string falls back to default white instead of emitting #nannannan
+    rerender(
+      <ColorField
+        field={{
+          label: 'Named Color',
+          key: 'namedColor',
+          type: 'color',
+          format: 'hex',
+        }}
+        value="not-a-color"
+        onChange={onChange}
+      />
+    );
+    expect(screen.getByLabelText('Hex color')).toHaveValue('#ffffff');
+    fireEvent.keyDown(screen.getByRole('slider', { name: 'Color' }), {
+      keyCode: 39,
+    });
+    expect(onChange).toHaveBeenLastCalledWith(
+      expect.stringMatching(/^#[0-9a-f]{6}$/)
+    );
+
+    // Non-hex strings also parse cleanly in rgb and hsl formats
+    rerender(
+      <ColorField
+        field={{
+          label: 'Named Color',
+          key: 'namedColor',
+          type: 'color',
+          format: 'rgb',
+        }}
+        value="red"
+        onChange={onChange}
+      />
+    );
+    expect(screen.getByRole('spinbutton', { name: 'Red' })).toHaveValue(255);
+    expect(screen.getByRole('spinbutton', { name: 'Green' })).toHaveValue(0);
+    expect(screen.getByRole('spinbutton', { name: 'Blue' })).toHaveValue(0);
+
+    rerender(
+      <ColorField
+        field={{
+          label: 'Named Color',
+          key: 'namedColor',
+          type: 'color',
+          format: 'hsl',
+        }}
+        value="red"
+        onChange={onChange}
+      />
+    );
+    expect(screen.getByRole('spinbutton', { name: 'Hue' })).toHaveValue(0);
+    expect(screen.getByRole('spinbutton', { name: 'Saturation' })).toHaveValue(
+      100
+    );
+    expect(screen.getByRole('spinbutton', { name: 'Lightness' })).toHaveValue(
+      50
+    );
   });
 });
