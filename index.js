@@ -2,7 +2,7 @@
 
 const electron = require('electron');
 
-const { app, BrowserWindow, ipcMain, webContents, dialog, safeStorage } =
+const { app, BrowserWindow, ipcMain, webContents, dialog, safeStorage, shell } =
   electron;
 const path = require('path');
 const url = require('url');
@@ -181,6 +181,45 @@ async function renameWithRetry(from, to) {
 }
 
 const MAX_CUSTOM_CSS_BYTES = 5 * 1024 * 1024;
+const ALLOWED_EXTERNAL_PROTOCOLS = new Set(['http:', 'https:']);
+
+function parseAllowedExternalUrl(targetUrl) {
+  if (typeof targetUrl !== 'string' || targetUrl.trim() === '') {
+    return null;
+  }
+
+  let parsed;
+  try {
+    parsed = new URL(targetUrl);
+  } catch {
+    return null;
+  }
+
+  if (!ALLOWED_EXTERNAL_PROTOCOLS.has(parsed.protocol)) {
+    return null;
+  }
+
+  return parsed;
+}
+
+function openExternalIfAllowed(targetUrl) {
+  const parsed = parseAllowedExternalUrl(targetUrl);
+  if (!parsed) {
+    return;
+  }
+
+  try {
+    Promise.resolve(shell.openExternal(parsed.href)).catch((error) => {
+      console.error(
+        `Could not open external URL (${parsed.origin}): ${formatErrorMessage(error)}`
+      );
+    });
+  } catch (error) {
+    console.error(
+      `Could not open external URL (${parsed.origin}): ${formatErrorMessage(error)}`
+    );
+  }
+}
 
 function isWindowUsable(win) {
   return Boolean(
@@ -600,7 +639,6 @@ class ElectronPreferences extends EventEmitter2 {
     };
 
     const defaultWebPreferences = {
-      nodeIntegration: false,
       enableRemoteModule: false,
       preload: path.join(__dirname, './preload.js'),
       devTools: this.options.debug,
@@ -608,6 +646,7 @@ class ElectronPreferences extends EventEmitter2 {
 
     const unOverridableWebPreferences = {
       contextIsolation: true,
+      nodeIntegration: false,
       devTools: this.options.debug ? true : undefined,
     };
 
@@ -684,6 +723,24 @@ class ElectronPreferences extends EventEmitter2 {
     } else {
       win.removeMenu();
     }
+
+    win.webContents.setWindowOpenHandler((details) => {
+      openExternalIfAllowed(details?.url);
+      return { action: 'deny' };
+    });
+
+    win.webContents.on('will-navigate', (event, navigationUrl) => {
+      event.preventDefault();
+      openExternalIfAllowed(navigationUrl);
+    });
+
+    win.webContents.on('will-redirect', (event) => {
+      event.preventDefault();
+    });
+
+    win.webContents.on('will-attach-webview', (event) => {
+      event.preventDefault();
+    });
 
     win.loadURL(
       url.format({

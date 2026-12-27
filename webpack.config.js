@@ -3,8 +3,9 @@
 const path = require('path');
 const CopyWebpackPlugin = require('copy-webpack-plugin');
 
-module.exports = {
-  mode: 'production',
+module.exports = (_env, argv = {}) => ({
+  mode: argv.mode || 'production',
+  devtool: argv.mode === 'development' ? 'cheap-module-source-map' : false,
   entry: './src/app/index.jsx',
   watchOptions: {
     ignored: /node_modules/,
@@ -47,4 +48,4 @@ module.exports = {
       },
     ],
   },
-};
+});

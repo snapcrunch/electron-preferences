@@ -854,13 +854,18 @@ describe('ElectronPreferences (main process)', () => {
   });
 
   describe('BrowserWindow management', () => {
-    it('computes BrowserWindow options with overrides while enforcing contextIsolation: true', () => {
+    it('computes BrowserWindow options with overrides while enforcing contextIsolation: true and nodeIntegration: false', () => {
       const prefs = createPrefs({
+        webPreferences: {
+          contextIsolation: false,
+          nodeIntegration: true,
+        },
         browserWindowOverrides: {
           title: 'Custom Title',
           width: 1000,
           webPreferences: {
             contextIsolation: false,
+            nodeIntegration: true,
             spellcheck: false,
           },
         },
@@ -873,6 +878,17 @@ describe('ElectronPreferences (main process)', () => {
       expect(opts.webPreferences.nodeIntegration).toBe(false);
       expect(opts.webPreferences.spellcheck).toBe(false);
       expect(opts.webPreferences.preload).toContain('preload.js');
+
+      // Direct options.webPreferences without browserWindowOverrides also cannot disable protections
+      const directPrefs = createPrefs({
+        webPreferences: {
+          contextIsolation: false,
+          nodeIntegration: true,
+        },
+      });
+      const directOpts = directPrefs.getBrowserWindowOptions();
+      expect(directOpts.webPreferences.contextIsolation).toBe(true);
+      expect(directOpts.webPreferences.nodeIntegration).toBe(false);
     });
 
     it.fails(
@@ -1218,6 +1234,162 @@ describe('ElectronPreferences (main process)', () => {
       win.webContents.emit('dom-ready');
       expect(win.webContents.send).not.toHaveBeenCalled();
       prefs.close();
+    });
+
+    it('blocks in-window navigation, redirects, webviews, and popups while opening http/https links externally', async () => {
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const prefs = createPrefs();
+      const win = prefs.show();
+
+      expect(win.webContents.setWindowOpenHandler).toHaveBeenCalledTimes(1);
+      expect(
+        win.webContents.setWindowOpenHandler.mock.invocationCallOrder[0]
+      ).toBeLessThan(win.loadURL.mock.invocationCallOrder[0]);
+
+      // will-navigate always prevents default and delegates only http:/https: to shell.openExternal
+      const httpsEvent = { preventDefault: vi.fn() };
+      win.webContents.emit(
+        'will-navigate',
+        httpsEvent,
+        '  HTTPS://EXAMPLE.COM/docs?page=1  '
+      );
+      expect(httpsEvent.preventDefault).toHaveBeenCalledTimes(1);
+      expect(electronMock.shell.openExternal).toHaveBeenCalledTimes(1);
+      expect(electronMock.shell.openExternal).toHaveBeenCalledWith(
+        'https://example.com/docs?page=1'
+      );
+
+      const httpEvent = { preventDefault: vi.fn() };
+      win.webContents.emit('will-navigate', httpEvent, 'http://example.org');
+      expect(httpEvent.preventDefault).toHaveBeenCalledTimes(1);
+      expect(electronMock.shell.openExternal).toHaveBeenLastCalledWith(
+        'http://example.org/'
+      );
+
+      electronMock.shell.openExternal.mockClear();
+      const disallowedUrls = [
+        'file:///etc/passwd',
+        'javascript:alert(1)',
+        'data:text/html,<script>alert(1)</script>',
+        'mailto:user@example.com',
+        'smb://evil.example/share',
+        'about:blank',
+        '',
+        '   ',
+        'not a valid url',
+        null,
+        undefined,
+      ];
+
+      for (const blockedUrl of disallowedUrls) {
+        const navEvent = { preventDefault: vi.fn() };
+        win.webContents.emit('will-navigate', navEvent, blockedUrl);
+        expect(navEvent.preventDefault).toHaveBeenCalledTimes(1);
+
+        const openResult = win.webContents.invokeWindowOpenHandler({
+          url: blockedUrl,
+        });
+        expect(openResult).toEqual({ action: 'deny' });
+      }
+      expect(electronMock.shell.openExternal).not.toHaveBeenCalled();
+
+      // Missing details object in setWindowOpenHandler still denies cleanly
+      expect(win.webContents.invokeWindowOpenHandler(undefined)).toEqual({
+        action: 'deny',
+      });
+      expect(electronMock.shell.openExternal).not.toHaveBeenCalled();
+
+      // setWindowOpenHandler denies popup and delegates http:/https: externally
+      const popupResult = win.webContents.invokeWindowOpenHandler({
+        url: 'https://electronjs.org/docs',
+      });
+      expect(popupResult).toEqual({ action: 'deny' });
+      expect(electronMock.shell.openExternal).toHaveBeenCalledTimes(1);
+      expect(electronMock.shell.openExternal).toHaveBeenCalledWith(
+        'https://electronjs.org/docs'
+      );
+
+      // will-redirect and will-attach-webview are prevented without opening externally
+      electronMock.shell.openExternal.mockClear();
+      const redirectEvent = { preventDefault: vi.fn() };
+      win.webContents.emit(
+        'will-redirect',
+        redirectEvent,
+        'https://example.com/redirect'
+      );
+      expect(redirectEvent.preventDefault).toHaveBeenCalledTimes(1);
+      expect(electronMock.shell.openExternal).not.toHaveBeenCalled();
+
+      const webviewEvent = { preventDefault: vi.fn() };
+      win.webContents.emit('will-attach-webview', webviewEvent);
+      expect(webviewEvent.preventDefault).toHaveBeenCalledTimes(1);
+
+      // Async rejection and sync throw from shell.openExternal are caught without leaking credentials/query
+      electronMock.shell.openExternal.mockRejectedValueOnce(
+        new Error('no browser')
+      );
+      win.webContents.invokeWindowOpenHandler({
+        url: 'https://user:secret@example.com/private?token=abc123',
+      });
+      await vi.waitFor(() => {
+        expect(errorSpy).toHaveBeenCalledTimes(1);
+      });
+      expect(errorSpy.mock.calls[0][0]).toContain('https://example.com');
+      expect(errorSpy.mock.calls[0][0]).toContain('no browser');
+      expect(errorSpy.mock.calls[0][0]).not.toContain('secret');
+      expect(errorSpy.mock.calls[0][0]).not.toContain('abc123');
+
+      errorSpy.mockClear();
+      electronMock.shell.openExternal.mockImplementationOnce(() => {
+        throw new Error('sync open failure');
+      });
+      win.webContents.invokeWindowOpenHandler({
+        url: 'https://example.net/path?key=hidden',
+      });
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+      expect(errorSpy.mock.calls[0][0]).toContain('https://example.net');
+      expect(errorSpy.mock.calls[0][0]).toContain('sync open failure');
+      expect(errorSpy.mock.calls[0][0]).not.toContain('hidden');
+
+      prefs.close();
+    });
+
+    it('declares a strict Content-Security-Policy meta tag in assets/index.html and non-eval webpack devtool', () => {
+      const htmlPath = path.resolve(__dirname, '../../assets/index.html');
+      const html = fs.readFileSync(htmlPath, 'utf8');
+      const cspMatch = html.match(
+        /<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]+)"\s*\/>/i
+      );
+
+      expect(cspMatch).not.toBeNull();
+      const csp = cspMatch[1];
+      const directives = Object.fromEntries(
+        csp
+          .split(';')
+          .map((part) => part.trim())
+          .filter(Boolean)
+          .map((part) => {
+            const [name, ...values] = part.split(/\s+/);
+            return [name, values.join(' ')];
+          })
+      );
+
+      expect(directives['default-src']).toBe("'none'");
+      expect(directives['script-src']).toBe("'self'");
+      expect(directives['style-src']).toBe("'self' 'unsafe-inline'");
+      expect(directives['img-src']).toBe("'self' data: https:");
+      expect(directives['font-src']).toBe("'self' data:");
+      expect(directives['object-src']).toBe("'none'");
+      expect(directives['base-uri']).toBe("'none'");
+      expect(directives['form-action']).toBe("'none'");
+      expect(directives['frame-ancestors']).toBeUndefined();
+
+      const webpackConfigFactory = require('../../webpack.config.js');
+      const prodConfig = webpackConfigFactory({}, {});
+      const devConfig = webpackConfigFactory({}, { mode: 'development' });
+      expect(prodConfig.devtool).toBe(false);
+      expect(devConfig.devtool).toBe('cheap-module-source-map');
+      expect(String(devConfig.devtool)).not.toContain('eval');
     });
   });
 });

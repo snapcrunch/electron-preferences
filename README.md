@@ -256,7 +256,7 @@ Controls the stored preference format and whether alpha selection is enabled:
 number in ms. Timeout before the modal dialog is closed. Default 100ms.
 
 ### `message`
-Displays a read-only heading and HTML `content` panel. HTML in `content` is sanitized with [DOMPurify](https://github.com/cure53/DOMPurify) before rendering to strip scripts, embedded `<style>`/`<form>` tags, event handlers, and unsafe URLs while preserving standard markup.
+Displays a read-only heading and HTML `content` panel. HTML in `content` is sanitized with [DOMPurify](https://github.com/cure53/DOMPurify) before rendering to strip scripts, embedded `<style>`/`<form>` tags, event handlers, and unsafe URLs while preserving standard markup. The preferences window blocks in-window navigation and popup windows (`http:` and `https:` links open in the user's system browser via `shell.openExternal`, and non-HTTP(S) links are blocked) and enforces a Content-Security-Policy allowing local scripts, inline styles, and local/`data:`/`https:` images.
 
 ### `number`
 
@@ -298,7 +298,7 @@ You prefer a dark theme over a light theme? No problem, we have them both. The l
 <img src="misc/dark.png" />
 <img src="misc/light.png" />
 
-Still not matching your layout? You can easily customize the complete look by injecting your own custom CSS! Set `config.css` to a CSS file path relative to `app.getAppPath()` (paths resolving outside the application directory are rejected); it is loaded in the main process and applied via Electron's `webContents.insertCSS`. Note that relative `url(...)` references inside custom CSS resolve relative to `build/index.html` rather than the CSS file's directory.
+Still not matching your layout? You can easily customize the complete look by injecting your own custom CSS! Set `config.css` to a CSS file path relative to `app.getAppPath()` (paths resolving outside the application directory are rejected); it is loaded in the main process and applied via Electron's `webContents.insertCSS`. Note that relative `url(...)` references inside custom CSS resolve relative to `build/index.html` rather than the CSS file's directory, and external assets are governed by the preferences window Content-Security-Policy (`img-src 'self' data: https:`, `font-src 'self' data:`).
 
 ### Icons
 
