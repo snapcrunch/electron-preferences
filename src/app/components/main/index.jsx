@@ -23,13 +23,18 @@ class Main extends React.Component {
 
     const groups = this.form.groups.map((group, idx) => (
       // eslint-disable-next-line react/jsx-key -- Tracked in #221
-      <HideableComponent field={group} allPreferences={preferences}>
+      <HideableComponent
+        field={group}
+        allPreferences={preferences}
+        hiddenMap={this.props.hiddenMap}
+      >
         <Group
           key={idx}
           groupId={section.id}
           group={group}
           preferences={preferences[section.id]}
           allPreferences={preferences}
+          hiddenMap={this.props.hiddenMap}
           onFieldChange={onFieldChange.bind(this)}
         />
       </HideableComponent>
@@ -74,6 +79,7 @@ Main.propTypes = {
   preferences: PropTypes.object,
   activeSection: PropTypes.string,
   onFieldChange: PropTypes.func,
+  hiddenMap: PropTypes.object,
 };
 
 export default Main;

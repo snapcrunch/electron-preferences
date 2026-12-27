@@ -42,7 +42,7 @@ test/
   helpers/electronMock.js # Reusable Electron mock injected into CJS require.cache
   utils/                  # Pure utility unit tests
   main/                   # Main-process ElectronPreferences & IPC tests (real temp fs)
-  preload/                # Preload contextBridge & deserialization tests
+  preload/                # Preload contextBridge & IPC bridge tests
   components/             # Core UI & all 13 field component tests (jsdom + RTL)
   app/                    # Renderer App smoke test (src/app/index.jsx)
 example/                  # Demo Electron app (main.js, preferences.js, preload.js, renderer.js)
@@ -83,11 +83,11 @@ misc/
 
 ### IPC Channels
 
-- **Renderer → Main (sync)**: `getSections`, `getPreferences`, `getDefaults`, `getConfig`, `showOpenDialog`, `encrypt`, `decrypt` (`decrypt` is handled in `index.js` for host app preloads like `example/preload.js`, not exposed in library `preload.js`).
+- **Renderer → Main (sync)**: `getSections`, `evaluateHideFunctions`, `getPreferences`, `getDefaults`, `getConfig`, `showOpenDialog`, `encrypt`, `decrypt` (`decrypt` is handled in `index.js` for host app preloads like `example/preload.js`, not exposed in library `preload.js`).
 - **Renderer → Main (async / sync-compatible)**: `setPreferences` (sets `event.returnValue = null`, triggers `save()`, `broadcast()`, and emits `'save'`), `sendButtonClick`, `showPreferences`, `closePreferences`, `restoreDefaults`, `resetToDefaults`.
 - **Main → All Renderers**: `preferencesUpdated` (sent by `broadcast()` to all `webContents`; exposed via `api.onPreferencesUpdated` in `preload.js`).
 - **Main → Preferences Renderer**: `selectSection` (sent by `show(section)` on `dom-ready` or immediately if the window is already loaded; buffered in `preload.js` until `api.onSelectSection` subscribes).
-- **Function serialization**: `getSections` serializes `options.sections` with `serialize-javascript` so `hideFunction` callbacks survive IPC; `preload.js` deserializes them via `eval('(' + serializedJavascript + ')')`.
+- **Conditional visibility (`hideFunction`)**: `index.js` keeps section/group/field `hideFunction` callbacks in a main-process `Map`, strips functions from `getSections` (tagging entries with `_hideFunctionId`), and evaluates them in the main process via `evaluateHideFunctions(preferences)` without `eval` or `serialize-javascript`. `HideableComponent` checks `hiddenMap[_hideFunctionId]` first and falls back to `field.hideFunction` for standalone component usage/tests.
 
 ### Field System (`src/app/components/main/components/group/`)
 
@@ -144,4 +144,4 @@ Keep these in mind when upgrading dependencies, refactoring, or writing tests:
    - Multiple field components (`ListField`, `DirectoryField`, `FileField`, `CheckboxField`, `RadioField`) declare `PropTypes` for `value` that mismatch supported runtime types, and `HideableComponent`/`Group` are missing `children`/`groupId`/`allPreferences` `PropTypes` (#229).
 4. **ESLint 9 pin**: `eslint` is kept on `^9.39.5` (0 vulnerabilities) until `eslint-plugin-react` adds ESLint 10 peer support.
 5. **Duplicate IPC channels**: `index.js` defines both `restoreDefaults` and `resetToDefaults` with identical behavior.
-6. **Security sensitivity**: `preload.js` still uses `eval` for `serialize-javascript` deserialization (tracked in #224). `fields/message/index.jsx` sanitizes `field.content` with `dompurify` (bundled via `devDependencies`, forbidding `<style>` and `<form>` tags) before passing it to `dangerouslySetInnerHTML`. Be cautious not to weaken `contextIsolation` or expand untrusted input surfaces.
+6. **Security sensitivity**: Keep hardened boundaries intact (#224): `index.js` validates `config.css` with lexical + `realpath` containment checks and applies it via `webContents.insertCSS`, switches sections via the `selectSection` IPC channel (never `executeJavaScript`), and evaluates `hideFunction` callbacks in the main process via `evaluateHideFunctions` (no `eval` or `serialize-javascript` in `preload.js`); `fields/message/index.jsx` sanitizes `field.content` with `dompurify` (bundled via `devDependencies`, forbidding `<style>` and `<form>` tags) before passing it to `dangerouslySetInnerHTML`. Be cautious not to weaken `contextIsolation` or expand untrusted input surfaces.

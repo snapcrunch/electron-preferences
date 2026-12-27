@@ -279,7 +279,7 @@ number in ms. Timeout before the modal dialog is closed. Default 100ms.
 
 ### Conditional preferences
 Sections, groups or fields can be conditionally hidden.
-Each one of these entities support the `hideFunction` property. This function has the current preferences as parameter and requires a boolean whether or not this entity should be hidden.
+Each one of these entities support the `hideFunction` property. This function has the current preferences as parameter and requires a boolean whether or not this entity should be hidden. `hideFunction` callbacks are evaluated in the main process (without serializing or `eval`ing code in the renderer), so closures over main-process state work as expected.
 
 #### Example
 ````javascript

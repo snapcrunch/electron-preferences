@@ -5,14 +5,14 @@ const electron = require('electron');
 const { contextBridge } = electron;
 const { ipcRenderer } = electron;
 
-const deserializeJson = (serializedJavascript) =>
-  eval('(' + serializedJavascript + ')'); //deserialize function for 'serialize-javascript' library
 let onPreferencesUpdatedHandler;
 let onSelectSectionHandler;
 let pendingSection = null;
 
 contextBridge.exposeInMainWorld('api', {
-  getSections: () => deserializeJson(ipcRenderer.sendSync('getSections')),
+  getSections: () => ipcRenderer.sendSync('getSections'),
+  evaluateHideFunctions: (preferences) =>
+    ipcRenderer.sendSync('evaluateHideFunctions', preferences),
   getPreferences: () => ipcRenderer.sendSync('getPreferences'),
   getDefaults: () => ipcRenderer.sendSync('getDefaults'),
   getConfig: () => ipcRenderer.sendSync('getConfig'),

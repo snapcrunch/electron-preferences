@@ -10,7 +10,146 @@ const fs = require('fs');
 const crypto = require('crypto');
 const _ = require('lodash');
 const { EventEmitter2 } = require('eventemitter2');
-const jsonSerializer = require('serialize-javascript'); //also serializes functions etc.
+
+function cloneSerializableValue(value, seen = new WeakMap()) {
+  if (value === null || typeof value !== 'object') {
+    return typeof value === 'function' || typeof value === 'symbol'
+      ? undefined
+      : value;
+  }
+
+  if (seen.has(value)) {
+    return seen.get(value);
+  }
+
+  if (value instanceof Date) {
+    return new Date(value.getTime());
+  }
+
+  if (value instanceof RegExp) {
+    return new RegExp(value.source, value.flags);
+  }
+
+  if (Array.isArray(value)) {
+    const arr = [];
+    seen.set(value, arr);
+    for (const item of value) {
+      arr.push(cloneSerializableValue(item, seen));
+    }
+    return arr;
+  }
+
+  const obj = {};
+  seen.set(value, obj);
+  for (const [key, entry] of Object.entries(value)) {
+    if (typeof entry === 'function' || typeof entry === 'symbol') {
+      continue;
+    }
+
+    obj[key] = cloneSerializableValue(entry, seen);
+  }
+
+  return obj;
+}
+
+function formatErrorMessage(error) {
+  if (error && typeof error === 'object' && 'message' in error) {
+    return String(error.message);
+  }
+
+  try {
+    return String(error);
+  } catch {
+    return 'Unknown error';
+  }
+}
+
+function stripHideFunction(
+  entity,
+  hideId,
+  hideFunctions,
+  { register = true, parentGroupId = null } = {}
+) {
+  if (!entity || typeof entity !== 'object') {
+    return cloneSerializableValue(entity);
+  }
+
+  const copy = cloneSerializableValue(entity);
+  delete copy.hideFunction;
+  delete copy._hideFunctionId;
+
+  if (register && typeof entity.hideFunction === 'function') {
+    hideFunctions.set(hideId, {
+      fn: entity.hideFunction,
+      parentGroupId,
+    });
+    copy._hideFunctionId = hideId;
+  }
+
+  return copy;
+}
+
+function prepareSectionsForIpc(sections) {
+  const hideFunctions = new Map();
+  if (!Array.isArray(sections)) {
+    return { hideFunctions, serializableSections: [] };
+  }
+
+  const serializableSections = sections.map((section, sectionIdx) => {
+    if (!section || typeof section !== 'object') {
+      return cloneSerializableValue(section);
+    }
+
+    const isSectionEnabled = section.enabled !== false;
+    const sectionCopy = stripHideFunction(
+      section,
+      `section:${sectionIdx}`,
+      hideFunctions,
+      { register: isSectionEnabled }
+    );
+
+    if (section.form && typeof section.form === 'object') {
+      const formCopy = cloneSerializableValue(section.form);
+      if (Array.isArray(section.form.groups)) {
+        formCopy.groups = section.form.groups.map((group, groupIdx) => {
+          if (!group || typeof group !== 'object') {
+            return cloneSerializableValue(group);
+          }
+
+          const groupHideId = `group:${sectionIdx}:${groupIdx}`;
+          const groupCopy = stripHideFunction(
+            group,
+            groupHideId,
+            hideFunctions,
+            { register: isSectionEnabled }
+          );
+
+          if (Array.isArray(group.fields)) {
+            groupCopy.fields = group.fields.map((field, fieldIdx) =>
+              stripHideFunction(
+                field,
+                `field:${sectionIdx}:${groupIdx}:${fieldIdx}`,
+                hideFunctions,
+                {
+                  register: isSectionEnabled,
+                  parentGroupId: groupHideId,
+                }
+              )
+            );
+          }
+
+          return groupCopy;
+        });
+      }
+
+      sectionCopy.form = formCopy;
+    }
+
+    return sectionCopy;
+  });
+
+  return { hideFunctions, serializableSections };
+}
 
 function readJsonFileSync(filePath) {
   let content = fs.readFileSync(filePath, 'utf8');
@@ -146,6 +285,12 @@ class ElectronPreferences extends EventEmitter2 {
       });
     }
 
+    const { hideFunctions, serializableSections } = prepareSectionsForIpc(
+      options.sections
+    );
+    this._hideFunctions = hideFunctions;
+    this._serializableSections = serializableSections;
+
     if (!this.dataStore) {
       throw new Error("The 'dataStore' option is required.");
     }
@@ -202,7 +347,53 @@ class ElectronPreferences extends EventEmitter2 {
     });
 
     ipcMain.on('getSections', (event) => {
-      event.returnValue = jsonSerializer(this.options.sections);
+      event.returnValue = _.cloneDeep(this._serializableSections);
+    });
+
+    ipcMain.on('evaluateHideFunctions', (event, prefs) => {
+      const hiddenMap = {};
+      const inputPrefs = _.isPlainObject(prefs) ? prefs : this.preferences;
+
+      try {
+        for (const [id, entry] of this._hideFunctions.entries()) {
+          const { fn, parentGroupId } = entry;
+          if (parentGroupId && hiddenMap[parentGroupId] === true) {
+            hiddenMap[id] = false;
+            continue;
+          }
+
+          try {
+            const result = fn(_.cloneDeep(inputPrefs));
+            if (
+              result !== null &&
+              (typeof result === 'object' || typeof result === 'function') &&
+              typeof result.then === 'function'
+            ) {
+              console.error(
+                `Async hideFunction is not supported for '${id}'. Return a synchronous boolean instead.`
+              );
+              Promise.resolve(result).catch((asyncError) => {
+                console.error(
+                  `Async hideFunction '${id}' rejected: ${formatErrorMessage(asyncError)}`,
+                  asyncError
+                );
+              });
+              hiddenMap[id] = false;
+              continue;
+            }
+
+            hiddenMap[id] = Boolean(result);
+          } catch (error) {
+            console.error(
+              `Seems like there's an error within your hideFunction '${id}'. Please investigate: ${formatErrorMessage(error)}`,
+              error
+            );
+            hiddenMap[id] = false;
+          }
+        }
+      } finally {
+        event.returnValue = hiddenMap;
+      }
     });
 
     ipcMain.on('restoreDefaults', (_) => {

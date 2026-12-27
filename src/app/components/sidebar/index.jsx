@@ -22,7 +22,11 @@ class Sidebar extends React.Component {
 
       return (
         // eslint-disable-next-line react/jsx-key -- Tracked in #221
-        <HideableComponent allPreferences={preferences} field={section}>
+        <HideableComponent
+          allPreferences={preferences}
+          field={section}
+          hiddenMap={this.props.hiddenMap}
+        >
           <li
             key={section.id}
             className={className}
@@ -119,6 +123,7 @@ Sidebar.propTypes = {
   selectSection: PropTypes.func,
   onTablistKeyDown: PropTypes.func,
   preferences: PropTypes.object,
+  hiddenMap: PropTypes.object,
 };
 
 export default Sidebar;

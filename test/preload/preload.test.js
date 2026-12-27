@@ -1,6 +1,5 @@
 import { createRequire } from 'module';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import serialize from 'serialize-javascript';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   createElectronMock,
   installElectronMock,
@@ -22,6 +21,10 @@ describe('preload bridge (preload.js)', () => {
     api = electronMock.exposedApis.api;
   });
 
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it('exposes the expected window.api surface via contextBridge', () => {
     expect(electronMock.contextBridge.exposeInMainWorld).toHaveBeenCalledWith(
       'api',
@@ -29,6 +32,7 @@ describe('preload bridge (preload.js)', () => {
     );
     expect(Object.keys(api).sort()).toEqual([
       'encrypt',
+      'evaluateHideFunctions',
       'getConfig',
       'getDefaults',
       'getPreferences',
@@ -41,25 +45,34 @@ describe('preload bridge (preload.js)', () => {
     ]);
   });
 
-  it('deserializes sections including hideFunction callbacks in getSections()', () => {
-    const serialized = serialize([
+  it('returns plain sections from getSections() without calling eval and forwards evaluateHideFunctions()', () => {
+    const evalSpy = vi.spyOn(globalThis, 'eval');
+    const plainSections = [
       {
         id: 'advanced',
         label: 'Advanced',
-        hideFunction: (prefs) => Boolean(prefs.hideAdvanced),
+        _hideFunctionId: 'section:0',
       },
-    ]);
-    electronMock.ipcRenderer.sendSync.mockReturnValue(serialized);
+    ];
+    electronMock.ipcRenderer.sendSync
+      .mockReturnValueOnce(plainSections)
+      .mockReturnValueOnce({ 'section:0': true });
 
     const sections = api.getSections();
-    expect(electronMock.ipcRenderer.sendSync).toHaveBeenCalledWith(
+    expect(electronMock.ipcRenderer.sendSync).toHaveBeenNthCalledWith(
+      1,
       'getSections'
     );
-    expect(sections).toHaveLength(1);
-    expect(sections[0].id).toBe('advanced');
-    expect(typeof sections[0].hideFunction).toBe('function');
-    expect(sections[0].hideFunction({ hideAdvanced: true })).toBe(true);
-    expect(sections[0].hideFunction({ hideAdvanced: false })).toBe(false);
+    expect(sections).toEqual(plainSections);
+    expect(evalSpy).not.toHaveBeenCalled();
+
+    const hiddenMap = api.evaluateHideFunctions({ hideAdvanced: true });
+    expect(electronMock.ipcRenderer.sendSync).toHaveBeenNthCalledWith(
+      2,
+      'evaluateHideFunctions',
+      { hideAdvanced: true }
+    );
+    expect(hiddenMap).toEqual({ 'section:0': true });
   });
 
   it('forwards sync and async IPC methods to the expected channels', () => {

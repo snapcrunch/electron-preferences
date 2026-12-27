@@ -33,6 +33,31 @@ for (const section of sections) {
   }
 }
 
+const hasMainHideFunctions = (sectionList) =>
+  Array.isArray(sectionList) &&
+  sectionList.some(
+    (section) =>
+      typeof section?._hideFunctionId === 'string' ||
+      (Array.isArray(section?.form?.groups) &&
+        section.form.groups.some(
+          (group) =>
+            typeof group?._hideFunctionId === 'string' ||
+            (Array.isArray(group?.fields) &&
+              group.fields.some(
+                (field) => typeof field?._hideFunctionId === 'string'
+              ))
+        ))
+  );
+
+const shouldEvaluateHideFunctions =
+  typeof api.evaluateHideFunctions === 'function' &&
+  hasMainHideFunctions(sections);
+
+const getHiddenMap = (currentPreferences) =>
+  shouldEvaluateHideFunctions
+    ? api.evaluateHideFunctions(currentPreferences) || {}
+    : {};
+
 class App extends React.Component {
   constructor(props) {
     super(props);
@@ -40,6 +65,7 @@ class App extends React.Component {
       sections,
       activeSection: sections[0].id,
       preferences,
+      hiddenMap: getHiddenMap(preferences),
     };
     this._unsubscribeSelectSection = null;
   }
@@ -47,7 +73,10 @@ class App extends React.Component {
   componentDidMount() {
     if (typeof api.onSelectSection === 'function') {
       this._unsubscribeSelectSection = api.onSelectSection((sectionId) => {
-        this.onSelectSection(sectionId);
+        const latestHiddenMap = shouldEvaluateHideFunctions
+          ? getHiddenMap(this.state.preferences)
+          : this.state.hiddenMap;
+        this.onSelectSection(sectionId, latestHiddenMap);
       });
     }
   }
@@ -71,17 +100,38 @@ class App extends React.Component {
     );
   }
 
-  onSelectSection(sectionId) {
+  onSelectSection(sectionId, hiddenMap = this.state.hiddenMap) {
+    const hasUpdatedHiddenMap = hiddenMap !== this.state.hiddenMap;
     const targetSection = this.state.sections.find(
       (section) => section.id === sectionId
     );
     if (!targetSection) {
+      if (hasUpdatedHiddenMap) {
+        this.setState({ hiddenMap });
+      }
       return;
     }
 
-    if (typeof targetSection.hideFunction === 'function') {
+    if (
+      typeof targetSection._hideFunctionId === 'string' &&
+      hiddenMap &&
+      Object.prototype.hasOwnProperty.call(
+        hiddenMap,
+        targetSection._hideFunctionId
+      )
+    ) {
+      if (hiddenMap[targetSection._hideFunctionId]) {
+        if (hasUpdatedHiddenMap) {
+          this.setState({ hiddenMap });
+        }
+        return;
+      }
+    } else if (typeof targetSection.hideFunction === 'function') {
       try {
         if (targetSection.hideFunction(this.state.preferences)) {
+          if (hasUpdatedHiddenMap) {
+            this.setState({ hiddenMap });
+          }
           return;
         }
       } catch (error) {
@@ -92,9 +142,11 @@ class App extends React.Component {
       }
     }
 
-    this.setState({
-      activeSection: sectionId,
-    });
+    this.setState(
+      hasUpdatedHiddenMap
+        ? { activeSection: sectionId, hiddenMap }
+        : { activeSection: sectionId }
+    );
   }
 
   onFieldChange(key, value) {
@@ -102,6 +154,7 @@ class App extends React.Component {
 
     this.setState({
       preferences,
+      hiddenMap: getHiddenMap(preferences),
     });
 
     savePreferencesDebounced(preferences);
