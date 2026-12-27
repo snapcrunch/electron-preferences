@@ -234,6 +234,13 @@ Allow modifier-only shortcuts to be set, like `Alt`
 Require a modifier (ctrl, alt, shift, meta) to be used in the accelerator shortcut.
 
 ### `button`
+##### `buttonLabel`
+`string`
+Text on the button. Default `'Click Here'`.
+
+##### `hideLabel`
+`boolean`
+Hide the `label` above the button. Default `false`.
 
 ### `checkbox`
 

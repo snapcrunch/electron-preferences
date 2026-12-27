@@ -136,7 +136,6 @@ Keep these in mind when upgrading dependencies, refactoring, or writing tests:
    - `index.js`: `value()` with no arguments returns `undefined` instead of a deep clone of all preferences (#226); `getBrowserWindowOptions()` overwrites `webPreferences.devTools` with `undefined` when `debug` is falsy (#227).
    - `fields/accelerator/index.jsx`: `modifierKeyCodes` is an Array but calls `.has(event.which)` (throws if `allowOnlyModifier` is enabled, #218).
    - `sidebar/index.jsx`: `onTablistKeyDown` is passed unbound (`onKeyDown={ this.onTablistKeyDown }`), making `this` undefined during keyboard navigation (#196); `<HideableComponent>` in `sidebar/index.jsx` and `main/index.jsx` is missing a `key` prop on the outer element (#221).
-   - `fields/button/index.jsx`: compares `this.hideLabel === 'true'` (string) instead of boolean `true` (#219).
    - `fields/secret/index.jsx`: binds modal input to `this.value` (no getter exists; state is `this.state.updatedSecret`) and misspells `this.modalCloseTimeoutMs` (getter is `modalCloseTimeoutMS`) (#220).
    - `fields/list/index.jsx`: sets `selected` on `<option>` instead of controlling `<select value={...}>`, and never calls `ReactModal.setAppElement(...)` (#221).
    - `fields/slider/index.jsx`: treats `value={0}` as falsy (`this.props.value || this.min`) and truncates fractional `step` values via `Number.parseInt` (#228).

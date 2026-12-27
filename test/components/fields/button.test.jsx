@@ -44,18 +44,27 @@ describe('ButtonField', () => {
     ).toBeInTheDocument();
   });
 
-  it.fails('hides label when hideLabel is boolean true (GH #219)', () => {
+  it.each([true, 'true'])('hides label when hideLabel is %o', (hideLabel) => {
     render(
       <ButtonField
-        field={{
-          label: 'Hidden Label',
-          key: 'act',
-          type: 'button',
-          hideLabel: true,
-        }}
+        field={{ label: 'Hidden Label', key: 'act', type: 'button', hideLabel }}
       />
     );
 
     expect(screen.queryByText('Hidden Label')).not.toBeInTheDocument();
+    expect(screen.getByRole('button')).toBeInTheDocument();
   });
+
+  it.each([undefined, false, 'false'])(
+    'shows label when hideLabel is %o',
+    (hideLabel) => {
+      render(
+        <ButtonField
+          field={{ label: 'My Label', key: 'act', type: 'button', hideLabel }}
+        />
+      );
+
+      expect(screen.getByText('My Label')).toBeInTheDocument();
+    }
+  );
 });

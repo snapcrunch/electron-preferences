@@ -7,18 +7,11 @@ class ButtonField extends React.Component {
       api.sendButtonClick(this.key);
     };
 
-    const fieldLabel =
-      this.hideLabel === 'true' ? (
-        ''
-      ) : (
-        <div className="field-label">{this.label}</div>
-      );
-
     const btLabel = this.buttonLabel ? this.buttonLabel : 'Click Here';
 
     return (
       <div className={`field field-button key-${this.key}`}>
-        {fieldLabel}
+        {!this.hideLabel && <div className="field-label">{this.label}</div>}
         <button className="bt" onClick={choose}>
           {btLabel}
         </button>
@@ -52,7 +45,8 @@ class ButtonField extends React.Component {
   }
 
   get hideLabel() {
-    return this.field.hideLabel;
+    // The string 'true' used to be the only value that worked
+    return this.field.hideLabel === true || this.field.hideLabel === 'true';
   }
 }
 
