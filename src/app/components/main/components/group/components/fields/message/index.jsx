@@ -2,6 +2,7 @@
 
 import React from 'react';
 import PropTypes from 'prop-types';
+import DOMPurify from 'dompurify';
 
 class MessageField extends React.Component {
   render() {
@@ -33,8 +34,10 @@ class MessageField extends React.Component {
   }
 
   getContent() {
+    const rawContent = this.content == null ? '' : String(this.content);
+
     return {
-      __html: this.content,
+      __html: DOMPurify.sanitize(rawContent),
     };
   }
 }

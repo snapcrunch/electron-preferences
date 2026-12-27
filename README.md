@@ -256,6 +256,7 @@ Controls the stored preference format and whether alpha selection is enabled:
 number in ms. Timeout before the modal dialog is closed. Default 100ms.
 
 ### `message`
+Displays a read-only heading and HTML `content` panel. HTML in `content` is sanitized with [DOMPurify](https://github.com/cure53/DOMPurify) before rendering to strip scripts, event handlers, and unsafe URLs while preserving standard markup.
 
 ### `number`
 
