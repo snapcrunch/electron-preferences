@@ -851,10 +851,115 @@ describe('ElectronPreferences (main process)', () => {
       expect(win.webContents.insertCSS).not.toHaveBeenCalled();
     });
 
-    it('sets custom menuBar when provided and warns on unknown section IDs', () => {
+    it('handles reloads without dropping selectSection or injecting duplicate CSS', async () => {
+      const customCssPath = path.join(tempDir, 'reload.css');
+      fs.writeFileSync(customCssPath, 'body { color: purple; }');
+      electronMock.app.getAppPath.mockReturnValue(tempDir);
+
+      const pendingReads = [];
+      const realReadFile = fs.promises.readFile.bind(fs.promises);
+      vi.spyOn(fs.promises, 'readFile').mockImplementation(async (...args) => {
+        await new Promise((resolve) => {
+          pendingReads.push(resolve);
+        });
+
+        return realReadFile(...args);
+      });
+
+      const prefs = createPrefs({
+        config: {
+          dataStore,
+          css: 'reload.css',
+        },
+      });
+
+      const win = prefs.show('about');
+      win.webContents.emit('dom-ready');
+      await vi.waitFor(() => {
+        expect(pendingReads).toHaveLength(1);
+      });
+
+      // Reload resets loaded state and invalidates in-flight CSS read
+      win.webContents.emit('did-start-loading');
+      prefs.show('theme');
+      expect(win.webContents.send).toHaveBeenCalledTimes(1);
+
+      win.webContents.emit('dom-ready');
+      expect(win.webContents.send).toHaveBeenCalledTimes(2);
+      expect(win.webContents.send).toHaveBeenLastCalledWith(
+        'selectSection',
+        'theme'
+      );
+
+      await vi.waitFor(() => {
+        expect(pendingReads).toHaveLength(2);
+      });
+
+      // Resolve stale read first, then current read: only the current generation injects CSS
+      pendingReads[0]();
+      pendingReads[1]();
+      await vi.waitFor(() => {
+        expect(win.webContents.insertCSS).toHaveBeenCalledTimes(1);
+      });
+      prefs.close();
+    });
+
+    it('rejects oversized custom CSS files and skips destroyed webContents safely', async () => {
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const hugeCssPath = path.join(tempDir, 'huge.css');
+      fs.writeFileSync(hugeCssPath, 'body {}');
+      electronMock.app.getAppPath.mockReturnValue(tempDir);
+
+      const realStat = fs.promises.stat.bind(fs.promises);
+      vi.spyOn(fs.promises, 'stat').mockImplementation(async (target) => {
+        const s = await realStat(target);
+        return Object.assign(Object.create(Object.getPrototypeOf(s)), s, {
+          size: 6 * 1024 * 1024,
+        });
+      });
+
+      const prefs = createPrefs({
+        config: {
+          dataStore,
+          css: 'huge.css',
+        },
+      });
+      const win = prefs.show();
+      win.webContents.emit('dom-ready');
+
+      await vi.waitFor(() => {
+        expect(errorSpy).toHaveBeenCalledWith(
+          expect.stringContaining('exceeds maximum allowed size')
+        );
+      });
+      expect(win.webContents.insertCSS).not.toHaveBeenCalled();
+
+      // Destroyed webContents is skipped without throwing
+      win.webContents.isDestroyed.mockReturnValue(true);
+      win.webContents.emit('dom-ready');
+      expect(win.webContents.send).not.toHaveBeenCalled();
+      prefs.close();
+    });
+
+    it('sets custom menuBar when provided and warns on unknown or disabled section IDs', () => {
       const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
       const fakeMenu = { items: [] };
-      const prefs = createPrefs({ menuBar: fakeMenu });
+      const prefs = createPrefs({
+        menuBar: fakeMenu,
+        sections: [
+          {
+            id: 'about',
+            label: 'About',
+            form: { groups: [] },
+          },
+          {
+            id: 'disabled-sec',
+            label: 'Disabled',
+            enabled: false,
+            form: { groups: [] },
+          },
+        ],
+      });
 
       const win = prefs.show('nonexistent-section');
       expect(win.setMenu).toHaveBeenCalledWith(fakeMenu);
@@ -862,6 +967,15 @@ describe('ElectronPreferences (main process)', () => {
       expect(warnSpy).toHaveBeenCalledWith(
         expect.stringContaining('nonexistent-section')
       );
+
+      warnSpy.mockClear();
+      prefs.show('disabled-sec');
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('disabled-sec')
+      );
+      win.webContents.emit('dom-ready');
+      expect(win.webContents.send).not.toHaveBeenCalled();
+      prefs.close();
     });
   });
 });

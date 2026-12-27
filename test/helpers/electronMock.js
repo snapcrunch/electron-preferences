@@ -22,12 +22,13 @@ export function createElectronMock() {
   let allWebContents = [];
 
   class MockWebContents extends EventEmitter {
-    constructor() {
+    constructor(isDestroyedFn = () => false) {
       super();
       this.openDevTools = vi.fn();
       this.executeJavaScript = vi.fn().mockResolvedValue(0);
       this.insertCSS = vi.fn().mockResolvedValue('css-key');
       this.send = vi.fn();
+      this.isDestroyed = vi.fn(() => isDestroyedFn());
     }
   }
 
@@ -36,7 +37,7 @@ export function createElectronMock() {
       super();
       let destroyed = false;
       this.options = options;
-      this.webContents = new MockWebContents();
+      this.webContents = new MockWebContents(() => destroyed);
       this.setMenu = vi.fn();
       this.removeMenu = vi.fn();
       this.loadURL = vi.fn();

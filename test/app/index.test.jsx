@@ -127,4 +127,56 @@ describe('Renderer App (src/app/index.jsx)', () => {
     );
     expect(screen.getByLabelText('Note Title')).toBeInTheDocument();
   });
+
+  it('ignores selectSection requests for sections hidden by hideFunction until visible', async () => {
+    globalThis.api.getSections.mockReturnValue([
+      {
+        id: 'about',
+        label: 'About',
+        icon: 'single-01',
+        form: {
+          groups: [
+            {
+              label: 'Identity',
+              fields: [{ label: 'First Name', key: 'firstName', type: 'text' }],
+            },
+          ],
+        },
+      },
+      {
+        id: 'secret',
+        label: 'Secret',
+        icon: 'lock',
+        hideFunction: (prefs) => prefs.about?.firstName !== 'Unlock',
+        form: {
+          groups: [
+            {
+              label: 'Secret Group',
+              fields: [{ label: 'Secret Key', key: 'secretKey', type: 'text' }],
+            },
+          ],
+        },
+      },
+    ]);
+
+    await import('../../src/app/index.jsx');
+
+    selectSectionHandler('secret');
+    expect(screen.getByRole('tab', { name: 'About' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
+    expect(screen.queryByLabelText('Secret Key')).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('First Name'), {
+      target: { value: 'Unlock' },
+    });
+
+    selectSectionHandler('secret');
+    expect(screen.getByRole('tab', { name: 'Secret' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
+    expect(screen.getByLabelText('Secret Key')).toBeInTheDocument();
+  });
 });

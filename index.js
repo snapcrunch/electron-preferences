@@ -41,6 +41,14 @@ async function renameWithRetry(from, to) {
   }
 }
 
+const MAX_CUSTOM_CSS_BYTES = 5 * 1024 * 1024;
+
+function isWindowUsable(win) {
+  return Boolean(
+    win && !win.isDestroyed?.() && !win.webContents?.isDestroyed?.()
+  );
+}
+
 function isPathWithinDirectory(baseDir, targetPath) {
   const relative = path.relative(baseDir, targetPath);
   return (
@@ -52,6 +60,10 @@ function isPathWithinDirectory(baseDir, targetPath) {
 }
 
 async function readCustomCssFile(appPath, cssFile) {
+  if (typeof appPath !== 'string' || appPath.trim() === '') {
+    throw new Error('Application path must be a non-empty string.');
+  }
+
   if (typeof cssFile !== 'string' || cssFile.trim() === '') {
     throw new Error('Custom CSS path must be a non-empty string.');
   }
@@ -79,6 +91,12 @@ async function readCustomCssFile(appPath, cssFile) {
   const stat = await fs.promises.stat(realCssPath);
   if (!stat.isFile()) {
     throw new Error(`Custom CSS path '${cssFile}' is not a regular file.`);
+  }
+
+  if (stat.size > MAX_CUSTOM_CSS_BYTES) {
+    throw new Error(
+      `Custom CSS file '${cssFile}' exceeds maximum allowed size (${MAX_CUSTOM_CSS_BYTES} bytes).`
+    );
   }
 
   return fs.promises.readFile(realCssPath, 'utf8');
@@ -422,13 +440,27 @@ class ElectronPreferences extends EventEmitter2 {
 
   show(section) {
     if (typeof section !== 'undefined') {
-      const sectionIds = this.options.sections.map((section) => section.id);
+      const sectionIds = this.options.sections
+        .filter((item) => item.enabled !== false)
+        .map((item) => item.id);
       if (!sectionIds.includes(section)) {
+        let sectionLabel;
+        try {
+          sectionLabel = String(section);
+        } catch {
+          sectionLabel = '[unprintable]';
+        }
         console.warn(
-          `Could not find a section with id '${section}'. Ignoring the parameter`
+          `Could not find an enabled section with id '${sectionLabel}'. Ignoring the parameter`
         );
         section = undefined;
       }
+    }
+
+    if (this.prefsWindow && !isWindowUsable(this.prefsWindow)) {
+      this.prefsWindow = null;
+      this._isWindowLoaded = false;
+      this._pendingSection = null;
     }
 
     if (this.prefsWindow) {
@@ -454,6 +486,7 @@ class ElectronPreferences extends EventEmitter2 {
 
     const win = new BrowserWindow(this.getBrowserWindowOptions());
     this.prefsWindow = win;
+    let loadGeneration = 0;
 
     if (this.options.menuBar) {
       win.setMenu(this.options.menuBar);
@@ -474,11 +507,19 @@ class ElectronPreferences extends EventEmitter2 {
       win.show();
     });
 
+    win.webContents.on('did-start-loading', () => {
+      loadGeneration += 1;
+      if (win === this.prefsWindow) {
+        this._isWindowLoaded = false;
+      }
+    });
+
     win.webContents.on('dom-ready', async () => {
-      if (win !== this.prefsWindow || win.isDestroyed?.()) {
+      if (win !== this.prefsWindow || !isWindowUsable(win)) {
         return;
       }
 
+      const generation = ++loadGeneration;
       this._isWindowLoaded = true;
 
       if (this._pendingSection) {
@@ -492,7 +533,11 @@ class ElectronPreferences extends EventEmitter2 {
       if (cssFile) {
         try {
           const css = await readCustomCssFile(app.getAppPath(), cssFile);
-          if (win !== this.prefsWindow || win.isDestroyed?.()) {
+          if (
+            win !== this.prefsWindow ||
+            generation !== loadGeneration ||
+            !isWindowUsable(win)
+          ) {
             return;
           }
 
@@ -523,7 +568,14 @@ class ElectronPreferences extends EventEmitter2 {
       return;
     }
 
-    this.prefsWindow.close();
+    const win = this.prefsWindow;
+    if (!win.isDestroyed?.()) {
+      win.close();
+    } else {
+      this.prefsWindow = null;
+      this._isWindowLoaded = false;
+      this._pendingSection = null;
+    }
   }
 
   resetToDefaults() {

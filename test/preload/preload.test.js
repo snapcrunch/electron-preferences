@@ -145,8 +145,22 @@ describe('preload bridge (preload.js)', () => {
 
     // Buffered event while unsubscribed flushes to the next subscriber
     const nextHandler = vi.fn();
-    api.onSelectSection(nextHandler);
+    const unsubscribeNext = api.onSelectSection(nextHandler);
     expect(nextHandler).toHaveBeenCalledTimes(1);
     expect(nextHandler).toHaveBeenCalledWith('theme');
+
+    // Non-function input does not clobber the active subscriber
+    const noopUnsubscribe = api.onSelectSection(null);
+    expect(() => noopUnsubscribe()).not.toThrow();
+    electronMock.ipcRenderer.emitFromMain('selectSection', 'notes');
+    expect(nextHandler).toHaveBeenCalledTimes(2);
+    expect(nextHandler).toHaveBeenLastCalledWith('notes');
+
+    // Stale unsubscribe from an earlier handler does not remove the newer subscriber
+    unsubscribe();
+    electronMock.ipcRenderer.emitFromMain('selectSection', 'about');
+    expect(nextHandler).toHaveBeenCalledTimes(3);
+
+    unsubscribeNext();
   });
 });

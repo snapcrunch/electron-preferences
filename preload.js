@@ -26,8 +26,12 @@ contextBridge.exposeInMainWorld('api', {
     onPreferencesUpdatedHandler = handler;
   },
   onSelectSection: (handler) => {
+    if (typeof handler !== 'function') {
+      return () => {};
+    }
+
     onSelectSectionHandler = handler;
-    if (pendingSection !== null && typeof handler === 'function') {
+    if (pendingSection !== null) {
       const section = pendingSection;
       pendingSection = null;
       handler(section);

@@ -72,8 +72,24 @@ class App extends React.Component {
   }
 
   onSelectSection(sectionId) {
-    if (!this.state.sections.some((section) => section.id === sectionId)) {
+    const targetSection = this.state.sections.find(
+      (section) => section.id === sectionId
+    );
+    if (!targetSection) {
       return;
+    }
+
+    if (typeof targetSection.hideFunction === 'function') {
+      try {
+        if (targetSection.hideFunction(this.state.preferences)) {
+          return;
+        }
+      } catch (error) {
+        console.error(
+          `Seems like there's an error within your hideFunction for section '${sectionId}'. Please investigate: ${error?.message ?? error}`,
+          error
+        );
+      }
     }
 
     this.setState({
