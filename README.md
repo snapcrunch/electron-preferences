@@ -297,7 +297,7 @@ You prefer a dark theme over a light theme? No problem, we have them both. The l
 <img src="misc/dark.png" />
 <img src="misc/light.png" />
 
-Still not matching your layout? You can easily customize the complete look by injecting your own custom CSS!
+Still not matching your layout? You can easily customize the complete look by injecting your own custom CSS! Set `config.css` to a CSS file path relative to `app.getAppPath()` (paths resolving outside the application directory are rejected); it is loaded in the main process and applied via Electron's `webContents.insertCSS`.
 
 ### Icons
 

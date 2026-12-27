@@ -41,6 +41,22 @@ class App extends React.Component {
       activeSection: sections[0].id,
       preferences,
     };
+    this._unsubscribeSelectSection = null;
+  }
+
+  componentDidMount() {
+    if (typeof api.onSelectSection === 'function') {
+      this._unsubscribeSelectSection = api.onSelectSection((sectionId) => {
+        this.onSelectSection(sectionId);
+      });
+    }
+  }
+
+  componentWillUnmount() {
+    if (typeof this._unsubscribeSelectSection === 'function') {
+      this._unsubscribeSelectSection();
+      this._unsubscribeSelectSection = null;
+    }
   }
 
   render() {
@@ -56,6 +72,10 @@ class App extends React.Component {
   }
 
   onSelectSection(sectionId) {
+    if (!this.state.sections.some((section) => section.id === sectionId)) {
+      return;
+    }
+
     this.setState({
       activeSection: sectionId,
     });

@@ -26,6 +26,7 @@ export function createElectronMock() {
       super();
       this.openDevTools = vi.fn();
       this.executeJavaScript = vi.fn().mockResolvedValue(0);
+      this.insertCSS = vi.fn().mockResolvedValue('css-key');
       this.send = vi.fn();
     }
   }
@@ -33,6 +34,7 @@ export function createElectronMock() {
   class MockBrowserWindow extends EventEmitter {
     constructor(options) {
       super();
+      let destroyed = false;
       this.options = options;
       this.webContents = new MockWebContents();
       this.setMenu = vi.fn();
@@ -40,7 +42,9 @@ export function createElectronMock() {
       this.loadURL = vi.fn();
       this.show = vi.fn();
       this.focus = vi.fn();
+      this.isDestroyed = vi.fn(() => destroyed);
       this.close = vi.fn(() => {
+        destroyed = true;
         this.emit('closed');
       });
 

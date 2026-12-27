@@ -3,9 +3,12 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { screen, fireEvent } from '@testing-library/react';
 
 describe('Renderer App (src/app/index.jsx)', () => {
+  let selectSectionHandler;
+
   beforeEach(() => {
     vi.resetModules();
     vi.useFakeTimers();
+    selectSectionHandler = null;
     Element.prototype.scrollTo = vi.fn();
     document.body.innerHTML = '<div id="window"></div>';
 
@@ -54,6 +57,13 @@ describe('Renderer App (src/app/index.jsx)', () => {
         debounce: 100,
       })),
       setPreferences: vi.fn(),
+      onSelectSection: vi.fn((handler) => {
+        selectSectionHandler = handler;
+
+        return () => {
+          selectSectionHandler = null;
+        };
+      }),
     };
   });
 
@@ -89,6 +99,32 @@ describe('Renderer App (src/app/index.jsx)', () => {
     });
 
     fireEvent.click(screen.getByRole('tab', { name: 'Notes' }));
+    expect(screen.getByLabelText('Note Title')).toBeInTheDocument();
+  });
+
+  it('switches sections via api.onSelectSection and ignores unknown or disabled section IDs', async () => {
+    await import('../../src/app/index.jsx');
+
+    expect(globalThis.api.onSelectSection).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('tab', { name: 'About' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
+
+    selectSectionHandler('notes');
+    expect(screen.getByRole('tab', { name: 'Notes' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
+    expect(screen.getByLabelText('Note Title')).toBeInTheDocument();
+
+    // Unknown or disabled section IDs are safely ignored
+    selectSectionHandler('disabled-section');
+    selectSectionHandler('does-not-exist');
+    expect(screen.getByRole('tab', { name: 'Notes' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
     expect(screen.getByLabelText('Note Title')).toBeInTheDocument();
   });
 });

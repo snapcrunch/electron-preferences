@@ -41,6 +41,49 @@ async function renameWithRetry(from, to) {
   }
 }
 
+function isPathWithinDirectory(baseDir, targetPath) {
+  const relative = path.relative(baseDir, targetPath);
+  return (
+    relative !== '' &&
+    relative !== '..' &&
+    !relative.startsWith(`..${path.sep}`) &&
+    !path.isAbsolute(relative)
+  );
+}
+
+async function readCustomCssFile(appPath, cssFile) {
+  if (typeof cssFile !== 'string' || cssFile.trim() === '') {
+    throw new Error('Custom CSS path must be a non-empty string.');
+  }
+
+  const resolvedAppPath = path.resolve(appPath);
+  const resolvedCssPath = path.resolve(resolvedAppPath, cssFile);
+
+  if (!isPathWithinDirectory(resolvedAppPath, resolvedCssPath)) {
+    throw new Error(
+      `Custom CSS path '${cssFile}' must stay within the application directory.`
+    );
+  }
+
+  const [realAppPath, realCssPath] = await Promise.all([
+    fs.promises.realpath(resolvedAppPath),
+    fs.promises.realpath(resolvedCssPath),
+  ]);
+
+  if (!isPathWithinDirectory(realAppPath, realCssPath)) {
+    throw new Error(
+      `Custom CSS path '${cssFile}' resolves outside the application directory.`
+    );
+  }
+
+  const stat = await fs.promises.stat(realCssPath);
+  if (!stat.isFile()) {
+    throw new Error(`Custom CSS path '${cssFile}' is not a regular file.`);
+  }
+
+  return fs.promises.readFile(realCssPath, 'utf8');
+}
+
 class ElectronPreferences extends EventEmitter2 {
   constructor(options = {}) {
     super();
@@ -124,6 +167,8 @@ class ElectronPreferences extends EventEmitter2 {
     }
 
     this._writeQueue = Promise.resolve();
+    this._isWindowLoaded = false;
+    this._pendingSection = null;
     this._saveInBackground();
 
     ipcMain.on('showPreferences', (_, section) => {
@@ -394,24 +439,29 @@ class ElectronPreferences extends EventEmitter2 {
       }
 
       if (section) {
-        this.prefsWindow.webContents.executeJavaScript(` \
-              document.getElementById("tab-${section}").click() \
-              ;0
-            `); // ";0" is needed so nothing is returned (especially not an non-cloneable IPC object) by JS.
+        if (this._isWindowLoaded) {
+          this.prefsWindow.webContents.send('selectSection', section);
+        } else {
+          this._pendingSection = section;
+        }
       }
 
       return this.prefsWindow;
     }
 
-    this.prefsWindow = new BrowserWindow(this.getBrowserWindowOptions());
+    this._isWindowLoaded = false;
+    this._pendingSection = section || null;
+
+    const win = new BrowserWindow(this.getBrowserWindowOptions());
+    this.prefsWindow = win;
 
     if (this.options.menuBar) {
-      this.prefsWindow.setMenu(this.options.menuBar);
+      win.setMenu(this.options.menuBar);
     } else {
-      this.prefsWindow.removeMenu();
+      win.removeMenu();
     }
 
-    this.prefsWindow.loadURL(
+    win.loadURL(
       url.format({
         pathname: path.join(__dirname, 'build/index.html'),
         protocol: 'file:',
@@ -419,56 +469,53 @@ class ElectronPreferences extends EventEmitter2 {
       })
     );
 
-    this.prefsWindow.once('ready-to-show', () => {
+    win.once('ready-to-show', () => {
       // Show: false by default, then show when ready to prevent page "flicker"
-      this.prefsWindow.show();
+      win.show();
     });
 
-    this.prefsWindow.webContents.on('dom-ready', async () => {
+    win.webContents.on('dom-ready', async () => {
+      if (win !== this.prefsWindow || win.isDestroyed?.()) {
+        return;
+      }
+
+      this._isWindowLoaded = true;
+
+      if (this._pendingSection) {
+        const pendingSection = this._pendingSection;
+        this._pendingSection = null;
+        win.webContents.send('selectSection', pendingSection);
+      }
+
       // Load custom css file
       const cssFile = this.config.css;
       if (cssFile) {
-        const file = path.join(app.getAppPath(), cssFile).replace(/\\/g, '/'); // Make sure it also works in Windows
-
         try {
-          if (await fs.promises.stat(file)) {
-            await this.prefsWindow.webContents.executeJavaScript(` \
-					  		var f = document.createElement("link"); \
-					  		f.rel = "stylesheet"; \
-					  		f.type = "text/css"; \
-					  		f.href = "${file}"; \
-					  		document.getElementsByTagName("head")[0].appendChild(f) \
-					  		;0
-					  	`); // ";0" is needed so nothing is returned (especially not an non-cloneable IPC object) by JS.
+          const css = await readCustomCssFile(app.getAppPath(), cssFile);
+          if (win !== this.prefsWindow || win.isDestroyed?.()) {
+            return;
           }
-        } catch (error) {
-          console.error(`Could not load css file ${file}: ${error}`);
-        }
-      }
 
-      if (section) {
-        try {
-          await this.prefsWindow.webContents.executeJavaScript(` \
-					  		document.getElementById("tab-${section}").click() \
-					  		;0
-					  	`); // ";0" is needed so nothing is returned (especially not an non-cloneable IPC object) by JS.
+          await win.webContents.insertCSS(css);
         } catch (error) {
-          console.error(
-            `Could not open the requested section ${section}: ${error}`
-          );
+          console.error(`Could not load css file ${cssFile}: ${error}`);
         }
       }
     });
 
-    this.prefsWindow.on('closed', () => {
-      this.prefsWindow = null;
+    win.on('closed', () => {
+      if (this.prefsWindow === win) {
+        this.prefsWindow = null;
+        this._isWindowLoaded = false;
+        this._pendingSection = null;
+      }
     });
 
     if (this.options.debug) {
-      this.prefsWindow.webContents.openDevTools();
+      win.webContents.openDevTools();
     }
 
-    return this.prefsWindow;
+    return win;
   }
 
   close() {
