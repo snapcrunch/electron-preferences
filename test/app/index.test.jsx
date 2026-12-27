@@ -41,7 +41,10 @@ describe('Renderer App (src/app/index.jsx)', () => {
             groups: [
               {
                 label: 'Notes Group',
-                fields: [{ label: 'Note Title', key: 'title', type: 'text' }],
+                fields: [
+                  { label: 'Note Title', key: 'title', type: 'text' },
+                  { label: 'Token', key: 'token', type: 'secret' },
+                ],
               },
             ],
           },
@@ -90,5 +93,17 @@ describe('Renderer App (src/app/index.jsx)', () => {
 
     fireEvent.click(screen.getByRole('tab', { name: 'Notes' }));
     expect(screen.getByLabelText('Note Title')).toBeInTheDocument();
+  });
+
+  it('hides the page from screen readers while a modal is open', async () => {
+    await import('../../src/app/index.jsx');
+    const appRoot = document.querySelector('#window');
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Notes' }));
+    expect(appRoot).not.toHaveAttribute('aria-hidden');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Change' }));
+    expect(appRoot).toHaveAttribute('aria-hidden', 'true');
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
   });
 });

@@ -22,10 +22,8 @@ class Main extends React.Component {
     const { preferences, section, onFieldChange } = this;
 
     const groups = this.form.groups.map((group, idx) => (
-      // eslint-disable-next-line react/jsx-key -- Tracked in #221
-      <HideableComponent field={group} allPreferences={preferences}>
+      <HideableComponent key={idx} field={group} allPreferences={preferences}>
         <Group
-          key={idx}
           groupId={section.id}
           group={group}
           preferences={preferences[section.id]}

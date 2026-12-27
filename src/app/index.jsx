@@ -3,6 +3,7 @@
 
 import React from 'react';
 import ReactDOM from 'react-dom';
+import ReactModal from 'react-modal';
 import _ from 'lodash';
 import debounce from './utils/debounce.js';
 import Sidebar from './components/sidebar';
@@ -71,6 +72,9 @@ class App extends React.Component {
     savePreferencesDebounced(preferences);
   }
 }
+
+// Hides the page from screen readers while a field has its modal open
+ReactModal.setAppElement('#window');
 
 // eslint-disable-next-line react/no-deprecated -- Tracked in #217
 ReactDOM.render(<App />, document.querySelector('#window'));

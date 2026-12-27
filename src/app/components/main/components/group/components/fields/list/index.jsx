@@ -35,23 +35,15 @@ class ListField extends React.Component {
               style={this.style}
               className="ep-list"
               size={this.size}
+              value={this.selectedIndex}
               onChange={this.selectItem.bind(this)}
             >
-              {this.value.map((item, index) => {
-                if (index === this.state.selectedIndex) {
-                  return (
-                    <option selected value={item} key={index} aria-label={item}>
-                      {item}
-                    </option>
-                  );
-                }
-
-                return (
-                  <option value={item} key={index} aria-label={item}>
-                    {item}
-                  </option>
-                );
-              })}
+              {/* By index, because a list can hold the same item twice */}
+              {this.value.map((item, index) => (
+                <option value={index} key={index} aria-label={item}>
+                  {item}
+                </option>
+              ))}
             </select>
           </div>
           <div className="ep-list-button-container">
@@ -174,15 +166,16 @@ class ListField extends React.Component {
   }
 
   removeClick() {
-    if (this.state.selectedIndex >= 0) {
+    const { selectedIndex } = this;
+    if (selectedIndex >= 0) {
       this.props.onChange(
-        this.value.filter((item, index) => index !== this.state.selectedIndex)
+        this.value.filter((item, index) => index !== selectedIndex)
       );
     }
   }
 
   upClick() {
-    const { selectedIndex } = this.state;
+    const { selectedIndex } = this;
     if (selectedIndex >= 1) {
       const newIndex = selectedIndex - 1;
       this.props.onChange([
@@ -191,12 +184,12 @@ class ListField extends React.Component {
         this.value[newIndex],
         ...this.value.slice(selectedIndex + 1),
       ]);
-      this.setState({ selectedIndex: this.state.selectedIndex - 1 });
+      this.setState({ selectedIndex: newIndex });
     }
   }
 
   downClick() {
-    const { selectedIndex } = this.state;
+    const { selectedIndex } = this;
     if (selectedIndex <= this.value.length - 2) {
       const newIndex = selectedIndex + 1;
       this.props.onChange([
@@ -205,7 +198,7 @@ class ListField extends React.Component {
         this.value[selectedIndex],
         ...this.value.slice(newIndex + 1),
       ]);
-      this.setState({ selectedIndex: this.state.selectedIndex + 1 });
+      this.setState({ selectedIndex: newIndex });
     }
   }
 
@@ -215,6 +208,11 @@ class ListField extends React.Component {
 
   get value() {
     return this.props.value || [];
+  }
+
+  // The list can get shorter than the last selection; -1 when it is empty
+  get selectedIndex() {
+    return Math.min(this.state.selectedIndex, this.value.length - 1);
   }
 
   get label() {

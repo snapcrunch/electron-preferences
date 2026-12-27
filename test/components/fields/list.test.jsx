@@ -141,4 +141,39 @@ describe('ListField', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Move up' }));
     expect(onChange).toHaveBeenLastCalledWith(['First', 'Second', 'Third']);
   });
+
+  it('keeps the selection on an item that is there, without React warnings', () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const onChange = vi.fn();
+    const field = { label: 'Items', key: 'items', type: 'list' };
+
+    const { container, rerender } = render(
+      <ListField field={field} value={['A', 'B', 'A']} onChange={onChange} />,
+      { container: appRoot }
+    );
+    const select = container.querySelector('select.ep-list');
+    expect(select.selectedIndex).toBe(0);
+
+    // The third item has the same text as the first one
+    select.selectedIndex = 2;
+    fireEvent.change(select);
+    expect(select.selectedIndex).toBe(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    expect(onChange).toHaveBeenLastCalledWith(['A', 'B']);
+
+    // The last item is gone, so the one before it is selected and removed next
+    rerender(
+      <ListField field={field} value={['A', 'B']} onChange={onChange} />
+    );
+    expect(select.selectedIndex).toBe(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    expect(onChange).toHaveBeenLastCalledWith(['A']);
+
+    // `value` still has the wrong PropType (#229)
+    const warnings = errorSpy.mock.calls.filter(
+      (call) => !call.join(' ').includes('Failed %s type')
+    );
+    expect(warnings).toEqual([]);
+    errorSpy.mockRestore();
+  });
 });

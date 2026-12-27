@@ -41,6 +41,25 @@ describe('Main', () => {
     Element.prototype.scrollTo = vi.fn();
   });
 
+  it('gives React a key for each group', () => {
+    // First in this file, because React warns only once
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    render(
+      <Main
+        sections={sections}
+        activeSection="about"
+        preferences={{ about: {}, other: {} }}
+        onFieldChange={vi.fn()}
+      />
+    );
+
+    const warnings = errorSpy.mock.calls.filter((call) =>
+      call.join(' ').includes('unique "key" prop')
+    );
+    expect(warnings).toEqual([]);
+    errorSpy.mockRestore();
+  });
+
   it('renders visible groups for the active section and respects group hideFunction', () => {
     render(
       <Main

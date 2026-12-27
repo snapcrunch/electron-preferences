@@ -16,6 +16,25 @@ const baseSections = [
 ];
 
 describe('Sidebar', () => {
+  it('gives React a key for each section', () => {
+    // First in this file, because React warns only once
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    render(
+      <Sidebar
+        sections={baseSections}
+        activeSection="about"
+        preferences={{}}
+        onSelectSection={vi.fn()}
+      />
+    );
+
+    const warnings = errorSpy.mock.calls.filter((call) =>
+      call.join(' ').includes('unique "key" prop')
+    );
+    expect(warnings).toEqual([]);
+    errorSpy.mockRestore();
+  });
+
   it('renders visible section tabs with ARIA attributes and marks the active section', () => {
     render(
       <Sidebar

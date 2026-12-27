@@ -124,7 +124,7 @@ The test suite uses **Vitest** + **React Testing Library** + **jsdom** (`vitest.
   - `eslint.config.mjs` (ESLint 9 flat config) applies `@eslint/js` recommended rules, `eslint-plugin-react` recommended rules for JSX, `eslint-config-prettier` to disable conflicting stylistic rules, and `reportUnusedDisableDirectives: 'error'`.
   - `.editorconfig` and `package.json` `"prettier"` (with `.prettierignore`) are unified on **2-space** indentation, single quotes (double quotes in JSX), semicolons, ES5 trailing commas, and LF line endings for `.js`, `.jsx`, and `.mjs` files.
   - Per-directory globals are declared in `eslint.config.mjs` (`globals.node` for CJS/config files, `globals.browser` + `api: 'readonly'` for `src/**` and `example/renderer.js`, and both `node` and `browser` for `test/**`).
-  - Pre-existing tracked issues in `src/` carry targeted `// eslint-disable-next-line ... -- Tracked in #...` annotations (`#217`, `#221`, `#229`); remove them when fixing the underlying issues.
+  - Pre-existing tracked issues in `src/` carry targeted `// eslint-disable-next-line ... -- Tracked in #...` annotations (`#217`, `#229`); remove them when fixing the underlying issues.
 
 ## Known Tech Debt & Gotchas
 
@@ -135,10 +135,9 @@ Keep these in mind when upgrading dependencies, refactoring, or writing tests:
 3. **Known bugs in main process & field/UI components** (covered by `it.fails` tests where applicable):
    - `index.js`: `value()` with no arguments returns `undefined` instead of a deep clone of all preferences (#226); `getBrowserWindowOptions()` overwrites `webPreferences.devTools` with `undefined` when `debug` is falsy (#227).
    - `fields/accelerator/index.jsx`: `modifierKeyCodes` is an Array but calls `.has(event.which)` (throws if `allowOnlyModifier` is enabled, #218).
-   - `sidebar/index.jsx`: `onTablistKeyDown` is passed unbound (`onKeyDown={ this.onTablistKeyDown }`), making `this` undefined during keyboard navigation (#196); `<HideableComponent>` in `sidebar/index.jsx` and `main/index.jsx` is missing a `key` prop on the outer element (#221).
+   - `sidebar/index.jsx`: `onTablistKeyDown` is passed unbound (`onKeyDown={ this.onTablistKeyDown }`), making `this` undefined during keyboard navigation (#196).
    - `fields/button/index.jsx`: compares `this.hideLabel === 'true'` (string) instead of boolean `true` (#219).
    - `fields/secret/index.jsx`: binds modal input to `this.value` (no getter exists; state is `this.state.updatedSecret`) and misspells `this.modalCloseTimeoutMs` (getter is `modalCloseTimeoutMS`) (#220).
-   - `fields/list/index.jsx`: sets `selected` on `<option>` instead of controlling `<select value={...}>`, and never calls `ReactModal.setAppElement(...)` (#221).
    - `fields/slider/index.jsx`: treats `value={0}` as falsy (`this.props.value || this.min`) and truncates fractional `step` values via `Number.parseInt` (#228).
    - Multiple field components (`ListField`, `DirectoryField`, `FileField`, `CheckboxField`, `RadioField`) declare `PropTypes` for `value` that mismatch supported runtime types, and `HideableComponent`/`Group` are missing `children`/`groupId`/`allPreferences` `PropTypes` (#229).
 4. **ESLint 9 pin**: `eslint` is kept on `^9.39.5` (0 vulnerabilities) until `eslint-plugin-react` adds ESLint 10 peer support.
