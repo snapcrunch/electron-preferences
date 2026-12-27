@@ -79,13 +79,14 @@ misc/
   - Public methods/properties: `show(section?)`, `close()`, `value(key?, value?)`, `save()`, `broadcast()`, `resetToDefaults()`, `decrypt(encryptedBase64)`, `getBrowserWindowOptions()`, plus getters `dataStore`, `browserWindowOverrides`, `config`, `defaults`, `preferences`.
   - Events emitted: `'save'` (frozen deep clone of preferences) and `'click'` (button field `key`).
   - `BrowserWindow` enforces `contextIsolation: true` and `nodeIntegration: false` via `unOverridableWebPreferences`.
-  - Custom CSS (`config.css`, resolved relative to `app.getAppPath()`) and initial section selection (`show(section)`) are applied on `webContents` `dom-ready` using `executeJavaScript` (always ending with `;0` to avoid non-cloneable return values).
+  - Custom CSS (`config.css`, resolved relative to `app.getAppPath()` with lexical and `realpath` containment checks) is read in the main process and applied on `webContents` `dom-ready` via `webContents.insertCSS(...)`. Initial and repeat section selection (`show(section)`) is sent via the `selectSection` IPC channel (never `executeJavaScript`).
 
 ### IPC Channels
 
 - **Renderer → Main (sync)**: `getSections`, `getPreferences`, `getDefaults`, `getConfig`, `showOpenDialog`, `encrypt`, `decrypt` (`decrypt` is handled in `index.js` for host app preloads like `example/preload.js`, not exposed in library `preload.js`).
 - **Renderer → Main (async / sync-compatible)**: `setPreferences` (sets `event.returnValue = null`, triggers `save()`, `broadcast()`, and emits `'save'`), `sendButtonClick`, `showPreferences`, `closePreferences`, `restoreDefaults`, `resetToDefaults`.
 - **Main → All Renderers**: `preferencesUpdated` (sent by `broadcast()` to all `webContents`; exposed via `api.onPreferencesUpdated` in `preload.js`).
+- **Main → Preferences Renderer**: `selectSection` (sent by `show(section)` on `dom-ready` or immediately if the window is already loaded; buffered in `preload.js` until `api.onSelectSection` subscribes).
 - **Function serialization**: `getSections` serializes `options.sections` with `serialize-javascript` so `hideFunction` callbacks survive IPC; `preload.js` deserializes them via `eval('(' + serializedJavascript + ')')`.
 
 ### Field System (`src/app/components/main/components/group/`)
@@ -143,4 +144,4 @@ Keep these in mind when upgrading dependencies, refactoring, or writing tests:
    - Multiple field components (`ListField`, `DirectoryField`, `FileField`, `CheckboxField`, `RadioField`) declare `PropTypes` for `value` that mismatch supported runtime types, and `HideableComponent`/`Group` are missing `children`/`groupId`/`allPreferences` `PropTypes` (#229).
 4. **ESLint 9 pin**: `eslint` is kept on `^9.39.5` (0 vulnerabilities) until `eslint-plugin-react` adds ESLint 10 peer support.
 5. **Duplicate IPC channels**: `index.js` defines both `restoreDefaults` and `resetToDefaults` with identical behavior.
-6. **Security sensitivity**: `preload.js` uses `eval` for `serialize-javascript` deserialization and `index.js` interpolates `config.css` / `section` into `executeJavaScript` (tracked in #224). `fields/message/index.jsx` sanitizes `field.content` with `dompurify` (bundled via `devDependencies`) before passing it to `dangerouslySetInnerHTML`. Be cautious not to weaken `contextIsolation` or expand untrusted input surfaces.
+6. **Security sensitivity**: `preload.js` still uses `eval` for `serialize-javascript` deserialization (tracked in #224). `fields/message/index.jsx` sanitizes `field.content` with `dompurify` (bundled via `devDependencies`, forbidding `<style>` and `<form>` tags) before passing it to `dangerouslySetInnerHTML`. Be cautious not to weaken `contextIsolation` or expand untrusted input surfaces.

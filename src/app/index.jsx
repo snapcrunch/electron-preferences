@@ -41,6 +41,22 @@ class App extends React.Component {
       activeSection: sections[0].id,
       preferences,
     };
+    this._unsubscribeSelectSection = null;
+  }
+
+  componentDidMount() {
+    if (typeof api.onSelectSection === 'function') {
+      this._unsubscribeSelectSection = api.onSelectSection((sectionId) => {
+        this.onSelectSection(sectionId);
+      });
+    }
+  }
+
+  componentWillUnmount() {
+    if (typeof this._unsubscribeSelectSection === 'function') {
+      this._unsubscribeSelectSection();
+      this._unsubscribeSelectSection = null;
+    }
   }
 
   render() {
@@ -56,6 +72,26 @@ class App extends React.Component {
   }
 
   onSelectSection(sectionId) {
+    const targetSection = this.state.sections.find(
+      (section) => section.id === sectionId
+    );
+    if (!targetSection) {
+      return;
+    }
+
+    if (typeof targetSection.hideFunction === 'function') {
+      try {
+        if (targetSection.hideFunction(this.state.preferences)) {
+          return;
+        }
+      } catch (error) {
+        console.error(
+          `Seems like there's an error within your hideFunction for section '${sectionId}'. Please investigate: ${error?.message ?? error}`,
+          error
+        );
+      }
+    }
+
     this.setState({
       activeSection: sectionId,
     });
