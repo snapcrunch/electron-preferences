@@ -354,7 +354,7 @@ class ElectronPreferences extends EventEmitter2 {
 
     const unOverridableWebPreferences = {
       contextIsolation: true,
-      devTools: this.options.debug ? true : undefined,
+      ...(this.options.debug ? { devTools: true } : {}),
     };
 
     // User provided `browserWindow`, we load those
