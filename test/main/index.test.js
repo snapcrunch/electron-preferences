@@ -1012,153 +1012,172 @@ describe('ElectronPreferences (main process)', () => {
       );
     });
 
-    it('preserves webPreferences.devTools when debug is falsy and merges webPreferences safely (GH #227)', () => {
-      const defaultPrefs = createPrefs();
-      const defaultOpts = defaultPrefs.getBrowserWindowOptions();
-      expect(defaultOpts.webPreferences.devTools).toBe(false);
+    const devToolsCases = [
+      {
+        name: 'default when debug is omitted',
+        overrides: {},
+        expected: { devTools: false },
+      },
+      {
+        name: 'debug: false with browserWindowOverrides devTools: true',
+        overrides: {
+          debug: false,
+          browserWindowOverrides: { webPreferences: { devTools: true } },
+        },
+        expected: { devTools: true },
+      },
+      {
+        name: 'debug: false with options.webPreferences devTools: true',
+        overrides: {
+          debug: false,
+          webPreferences: { devTools: true },
+        },
+        expected: { devTools: true },
+      },
+      {
+        name: 'debug: false with browserWindowOverrides omitting devTools',
+        overrides: {
+          debug: false,
+          browserWindowOverrides: { webPreferences: { spellcheck: false } },
+        },
+        expected: { devTools: false, spellcheck: false },
+      },
+      {
+        name: 'debug omitted with browserWindowOverrides omitting devTools',
+        overrides: {
+          browserWindowOverrides: { webPreferences: { spellcheck: false } },
+        },
+        expected: { devTools: false, spellcheck: false },
+      },
+      {
+        name: 'debug: true forces devTools: true over devTools: false',
+        overrides: {
+          debug: true,
+          browserWindowOverrides: { webPreferences: { devTools: false } },
+        },
+        expected: { devTools: true },
+      },
+      {
+        name: 'debug: false with webPreferences and title-only override',
+        overrides: {
+          debug: false,
+          webPreferences: { devTools: true },
+          browserWindowOverrides: { title: 'Custom' },
+        },
+        expectedTitle: 'Custom',
+        expected: { devTools: true },
+      },
+      {
+        name: 'debug: false merges webPreferences and overrides',
+        overrides: {
+          debug: false,
+          webPreferences: { devTools: true },
+          browserWindowOverrides: { webPreferences: { spellcheck: false } },
+        },
+        expected: { devTools: true, spellcheck: false },
+      },
+      {
+        name: 'debug: false lets overrides disable options devTools',
+        overrides: {
+          debug: false,
+          webPreferences: { devTools: true },
+          browserWindowOverrides: { webPreferences: { devTools: false } },
+        },
+        expected: { devTools: false },
+      },
+      {
+        name: 'debug: false ignores undefined devTools in overrides',
+        overrides: {
+          debug: false,
+          browserWindowOverrides: { webPreferences: { devTools: undefined } },
+        },
+        expected: { devTools: false },
+      },
+      {
+        name: 'debug: false keeps options devTools over undefined override',
+        overrides: {
+          debug: false,
+          webPreferences: { devTools: true },
+          browserWindowOverrides: { webPreferences: { devTools: undefined } },
+        },
+        expected: { devTools: true },
+      },
+      {
+        name: 'debug: false keeps devTools over undefined webPreferences',
+        overrides: {
+          debug: false,
+          webPreferences: { devTools: true },
+          browserWindowOverrides: { webPreferences: undefined },
+        },
+        expected: { devTools: true },
+      },
+      {
+        name: 'truthy non-boolean debug: 1 forces devTools: true',
+        overrides: {
+          debug: 1,
+          browserWindowOverrides: { webPreferences: { devTools: false } },
+        },
+        expected: { devTools: true },
+      },
+      {
+        name: 'falsy non-boolean debug: 0 defaults to false',
+        overrides: { debug: 0 },
+        expected: { devTools: false },
+      },
+      {
+        name: 'falsy non-boolean debug: 0 respects devTools: true override',
+        overrides: {
+          debug: 0,
+          browserWindowOverrides: { webPreferences: { devTools: true } },
+        },
+        expected: { devTools: true },
+      },
+    ];
 
-      const overridePrefs = createPrefs({
-        debug: false,
+    it.each(devToolsCases)('merges webPreferences: $name (GH #227)', (c) => {
+      const prefs = createPrefs(c.overrides);
+      const opts = prefs.getBrowserWindowOptions();
+
+      expect(opts.webPreferences).toMatchObject(c.expected);
+      if (c.expectedTitle) {
+        expect(opts.title).toBe(c.expectedTitle);
+      }
+    });
+
+    it('ignores __proto__ keys in webPreferences so prototype properties cannot bypass security stripping (GH #227)', () => {
+      const payload = JSON.parse(
+        '{"__proto__":{"enableBlinkFeatures":"ExecCommandInJavaScript","additionalArguments":["--no-sandbox"],"commandLineSwitches":["--disable-web-security"]}}'
+      );
+      const prefs = createPrefs({
         browserWindowOverrides: {
-          webPreferences: {
-            devTools: true,
-          },
+          webPreferences: payload,
         },
       });
-      const overrideOpts = overridePrefs.getBrowserWindowOptions();
-      expect(overrideOpts.webPreferences.devTools).toBe(true);
+      const { webPreferences } = prefs.getBrowserWindowOptions();
 
-      const directPrefs = createPrefs({
-        debug: false,
-        webPreferences: {
-          devTools: true,
-        },
-      });
-      const directOpts = directPrefs.getBrowserWindowOptions();
-      expect(directOpts.webPreferences.devTools).toBe(true);
+      expect(Object.getPrototypeOf(webPreferences)).toBe(Object.prototype);
+      expect(webPreferences.enableBlinkFeatures).toBeUndefined();
+      expect(webPreferences.additionalArguments).toBeUndefined();
+      expect(webPreferences.commandLineSwitches).toBeUndefined();
+      expect(webPreferences.devTools).toBe(false);
+    });
 
-      const partialPrefs = createPrefs({
-        debug: false,
+    const badWebPrefs = [
+      { name: 'Buffer', value: Buffer.from('abc') },
+      { name: 'Array', value: ['not', 'plain'] },
+    ];
+
+    it.each(badWebPrefs)('ignores $name webPreferences (GH #227)', (c) => {
+      const prefs = createPrefs({
         browserWindowOverrides: {
-          webPreferences: {
-            spellcheck: false,
-          },
+          webPreferences: c.value,
         },
       });
-      const partialOpts = partialPrefs.getBrowserWindowOptions();
-      expect(partialOpts.webPreferences.devTools).toBe(false);
+      const { webPreferences } = prefs.getBrowserWindowOptions();
 
-      const noDebugPrefs = createPrefs({
-        browserWindowOverrides: {
-          webPreferences: {
-            spellcheck: false,
-          },
-        },
-      });
-      const noDebugOpts = noDebugPrefs.getBrowserWindowOptions();
-      expect(noDebugOpts.webPreferences.devTools).toBe(false);
-
-      const debugPrefs = createPrefs({
-        debug: true,
-        browserWindowOverrides: {
-          webPreferences: {
-            devTools: false,
-          },
-        },
-      });
-      const debugOpts = debugPrefs.getBrowserWindowOptions();
-      expect(debugOpts.webPreferences.devTools).toBe(true);
-
-      const titleOverridePrefs = createPrefs({
-        debug: false,
-        webPreferences: {
-          devTools: true,
-        },
-        browserWindowOverrides: {
-          title: 'Custom',
-        },
-      });
-      const titleOpts = titleOverridePrefs.getBrowserWindowOptions();
-      expect(titleOpts.title).toBe('Custom');
-      expect(titleOpts.webPreferences.devTools).toBe(true);
-
-      const mergedPrefs = createPrefs({
-        debug: false,
-        webPreferences: {
-          devTools: true,
-        },
-        browserWindowOverrides: {
-          webPreferences: {
-            spellcheck: false,
-          },
-        },
-      });
-      const mergedOpts = mergedPrefs.getBrowserWindowOptions();
-      expect(mergedOpts.webPreferences.devTools).toBe(true);
-      expect(mergedOpts.webPreferences.spellcheck).toBe(false);
-
-      const disableOverridePrefs = createPrefs({
-        debug: false,
-        webPreferences: {
-          devTools: true,
-        },
-        browserWindowOverrides: {
-          webPreferences: {
-            devTools: false,
-          },
-        },
-      });
-      const disableOpts = disableOverridePrefs.getBrowserWindowOptions();
-      expect(disableOpts.webPreferences.devTools).toBe(false);
-
-      const undefDevToolsPrefs = createPrefs({
-        debug: false,
-        browserWindowOverrides: {
-          webPreferences: {
-            devTools: undefined,
-          },
-        },
-      });
-      const undefDevToolsOpts = undefDevToolsPrefs.getBrowserWindowOptions();
-      expect(undefDevToolsOpts.webPreferences.devTools).toBe(false);
-
-      const undefWebPrefs = createPrefs({
-        debug: false,
-        webPreferences: {
-          devTools: true,
-        },
-        browserWindowOverrides: {
-          webPreferences: undefined,
-        },
-      });
-      const undefWebOpts = undefWebPrefs.getBrowserWindowOptions();
-      expect(undefWebOpts.webPreferences.devTools).toBe(true);
-
-      const truthyDebugPrefs = createPrefs({
-        debug: 1,
-        browserWindowOverrides: {
-          webPreferences: {
-            devTools: false,
-          },
-        },
-      });
-      const truthyDebugOpts = truthyDebugPrefs.getBrowserWindowOptions();
-      expect(truthyDebugOpts.webPreferences.devTools).toBe(true);
-
-      const zeroDebugPrefs = createPrefs({ debug: 0 });
-      const zeroDebugOpts = zeroDebugPrefs.getBrowserWindowOptions();
-      expect(zeroDebugOpts.webPreferences.devTools).toBe(false);
-
-      const zeroOverridePrefs = createPrefs({
-        debug: 0,
-        browserWindowOverrides: {
-          webPreferences: {
-            devTools: true,
-          },
-        },
-      });
-      const zeroOverrideOpts = zeroOverridePrefs.getBrowserWindowOptions();
-      expect(zeroOverrideOpts.webPreferences.devTools).toBe(true);
+      expect(webPreferences.devTools).toBe(false);
+      expect(webPreferences.contextIsolation).toBe(true);
+      expect(webPreferences).not.toHaveProperty('0');
     });
 
     it('creates window, applies menu, shows on ready-to-show, loads custom CSS via insertCSS and selects section via IPC, focuses on repeat show, and closes', async () => {

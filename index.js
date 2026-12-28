@@ -228,12 +228,14 @@ function isWindowUsable(win) {
 }
 
 function definedEntries(obj) {
-  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+  if (!_.isPlainObject(obj)) {
     return {};
   }
 
   return Object.fromEntries(
-    Object.entries(obj).filter(([, value]) => value !== undefined)
+    Object.entries(obj).filter(
+      ([key, value]) => key !== '__proto__' && value !== undefined
+    )
   );
 }
 
