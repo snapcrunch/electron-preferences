@@ -255,4 +255,36 @@ describe('Sidebar', () => {
     fireEvent.keyDown(tablist, { key: 'ArrowDown' });
     expect(onSelectSection).not.toHaveBeenCalled();
   });
+
+  it('evaluates inline section hideFunction once per render and handles undefined sections safely', () => {
+    const hideFunction = vi.fn(() => false);
+    const { rerender } = render(
+      <Sidebar
+        sections={[
+          { id: 'about', label: 'About', icon: 'single-01', hideFunction },
+        ]}
+        activeSection="about"
+        preferences={{}}
+        onSelectSection={vi.fn()}
+      />
+    );
+
+    expect(screen.getByRole('tab', { name: 'About' })).toBeInTheDocument();
+    expect(hideFunction).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <Sidebar
+        sections={undefined}
+        activeSection="about"
+        preferences={{}}
+        onSelectSection={vi.fn()}
+      />
+    );
+
+    const tablist = screen.getByRole('tablist');
+    expect(screen.queryAllByRole('tab')).toHaveLength(0);
+    expect(() => {
+      fireEvent.keyDown(tablist, { key: 'ArrowDown' });
+    }).not.toThrow();
+  });
 });

@@ -2,7 +2,7 @@
 
 import React from 'react';
 import PropTypes from 'prop-types';
-import HideableComponent, { isFieldHidden } from '../generic/hideable';
+import { isFieldHidden } from '../generic/hideable';
 
 class Sidebar extends React.Component {
   constructor(props) {
@@ -14,14 +14,18 @@ class Sidebar extends React.Component {
   render() {
     const { preferences, activeSection } = this;
     const { hiddenMap } = this.props;
-    const visibleSectionIds = (this.sections || [])
-      .filter((section) => !isFieldHidden(section, preferences, hiddenMap))
-      .map((section) => section.id);
-    const tabStopSectionId = visibleSectionIds.includes(activeSection)
+    const allSections = this.sections || [];
+    const visibleSections = allSections.filter(
+      (section) => !isFieldHidden(section, preferences, hiddenMap)
+    );
+    const hasActiveSection = visibleSections.some(
+      (section) => section.id === activeSection
+    );
+    const tabStopSectionId = hasActiveSection
       ? activeSection
-      : visibleSectionIds[0];
+      : visibleSections[0]?.id;
 
-    const sections = this.sections.map((section) => {
+    const sections = visibleSections.map((section) => {
       const isActive = activeSection === section.id;
       const isTabStop = tabStopSectionId === section.id;
       let className = 'sidebar-section';
@@ -35,33 +39,27 @@ class Sidebar extends React.Component {
       };
 
       return (
-        <HideableComponent
+        <li
           key={section.id}
-          allPreferences={preferences}
-          field={section}
-          hiddenMap={hiddenMap}
+          ref={(el) => {
+            if (el) {
+              this.tabRefs.set(section.id, el);
+            } else {
+              this.tabRefs.delete(section.id);
+            }
+          }}
+          className={className}
+          role="tab"
+          id={`tab-${section.id}`}
+          aria-selected={isActive}
+          aria-controls={`tabpanel-${section.id}`}
+          tabIndex={isTabStop ? 0 : -1}
+          aria-label={section.label}
+          onClick={this.selectSection.bind(this, section.id)}
         >
-          <li
-            ref={(el) => {
-              if (el) {
-                this.tabRefs.set(section.id, el);
-              } else {
-                this.tabRefs.delete(section.id);
-              }
-            }}
-            className={className}
-            role="tab"
-            id={`tab-${section.id}`}
-            aria-selected={isActive}
-            aria-controls={`tabpanel-${section.id}`}
-            tabIndex={isTabStop ? 0 : -1}
-            aria-label={section.label}
-            onClick={this.selectSection.bind(this, section.id)}
-          >
-            <div className="section-icon" style={style} />
-            <span className="section-label">{section.label}</span>
-          </li>
-        </HideableComponent>
+          <div className="section-icon" style={style} />
+          <span className="section-label">{section.label}</span>
+        </li>
       );
     });
 
