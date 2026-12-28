@@ -134,7 +134,7 @@ Keep these in mind when upgrading dependencies, refactoring, or writing tests:
 1. **Global `ipcMain` listener leaks**: `new ElectronPreferences(...)` registers listeners directly on `ipcMain` without removing them on teardown. Unit tests instantiating `ElectronPreferences` multiple times must mock or clean up `ipcMain` listeners between tests.
 2. **Renderer state sync**: `src/app/index.jsx` mutates `preferences` in place in `onFieldChange`, uses deprecated `ReactDOM.render` (React 18), and does not subscribe to `api.onPreferencesUpdated` to refresh an already-open preferences window when preferences change from the main process.
 3. **Known bugs in main process & field/UI components** (covered by `it.fails` tests where applicable):
-   - `index.js`: `value()` with no arguments returns `undefined` instead of a deep clone of all preferences (#226); `getBrowserWindowOptions()` overwrites `webPreferences.devTools` with `undefined` when `debug` is falsy (#227).
+   - `index.js`: `getBrowserWindowOptions()` overwrites `webPreferences.devTools` with `undefined` when `debug` is falsy (#227).
    - `fields/accelerator/index.jsx`: `modifierKeyCodes` is an Array but calls `.has(event.which)` (throws if `allowOnlyModifier` is enabled, #218).
    - `sidebar/index.jsx`: `onTablistKeyDown` is passed unbound (`onKeyDown={ this.onTablistKeyDown }`), making `this` undefined during keyboard navigation (#196); `<HideableComponent>` in `sidebar/index.jsx` and `main/index.jsx` is missing a `key` prop on the outer element (#221).
    - `fields/button/index.jsx`: compares `this.hideLabel === 'true'` (string) instead of boolean `true` (#219).

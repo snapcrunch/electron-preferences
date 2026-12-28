@@ -565,16 +565,16 @@ class ElectronPreferences extends EventEmitter2 {
       });
       this._saveInBackground();
       this.broadcast();
-    } else if (!_.isUndefined(key) && !_.isUndefined(value)) {
-      _.set(this.preferences, key, value);
-      this._saveInBackground();
-      this.broadcast();
+    } else if (_.isUndefined(key)) {
+      // Key is undefined
+      return _.cloneDeep(this.preferences);
     } else if (_.isUndefined(value)) {
       // Value is undefined
       return _.cloneDeep(_.get(this.preferences, key));
     } else {
-      // Key is undefined
-      return _.cloneDeep(this.preferences);
+      _.set(this.preferences, key, value);
+      this._saveInBackground();
+      this.broadcast();
     }
   }
 

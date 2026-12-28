@@ -266,15 +266,15 @@ describe('ElectronPreferences (main process)', () => {
       });
     });
 
-    it.fails(
-      'returns a deep clone of all preferences when value() is called with no arguments (GH #226)',
-      () => {
-        const prefs = createPrefs();
-        const all = prefs.value();
+    it('returns a deep clone of all preferences when value() is called with no arguments (GH #226)', () => {
+      const prefs = createPrefs();
+      const all = prefs.value();
 
-        expect(all).toEqual(prefs.preferences);
-      }
-    );
+      expect(all).toEqual(prefs.preferences);
+
+      all.about.firstName = 'Changed';
+      expect(prefs.preferences.about.firstName).not.toBe('Changed');
+    });
 
     it('returns a Promise from save() that persists formatted JSON atomically (GH #216)', async () => {
       const prefs = createPrefs();

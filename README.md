@@ -165,6 +165,9 @@ preferences.show("about");
 // Get a value from the preferences data store
 const name = preferences.value('about.name');
 
+// Get a copy of all preferences
+const allPreferences = preferences.value();
+
 // Save a value within the preferences data store
 preferences.value('about.name', 'Einstein');
 
