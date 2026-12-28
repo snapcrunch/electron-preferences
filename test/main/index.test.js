@@ -2,6 +2,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { createRequire } from 'module';
+import { JSDOM } from 'jsdom';
 import {
   describe,
   it,
@@ -854,13 +855,33 @@ describe('ElectronPreferences (main process)', () => {
   });
 
   describe('BrowserWindow management', () => {
-    it('computes BrowserWindow options with overrides while enforcing contextIsolation: true', () => {
+    it('computes BrowserWindow options with overrides while enforcing security-critical webPreferences', () => {
+      const insecureWebPreferences = {
+        contextIsolation: false,
+        nodeIntegration: true,
+        nodeIntegrationInWorker: true,
+        nodeIntegrationInSubFrames: true,
+        sandbox: false,
+        webviewTag: true,
+        webSecurity: false,
+        allowRunningInsecureContent: true,
+        experimentalFeatures: true,
+        plugins: true,
+        enableRemoteModule: true,
+        navigateOnDragDrop: true,
+        enableBlinkFeatures: 'ExecCommandInJavaScript',
+        additionalArguments: ['--custom-flag'],
+        commandLineSwitches: ['--no-sandbox'],
+        preload: '/tmp/custom-preload.js',
+      };
+
       const prefs = createPrefs({
+        webPreferences: insecureWebPreferences,
         browserWindowOverrides: {
           title: 'Custom Title',
           width: 1000,
           webPreferences: {
-            contextIsolation: false,
+            ...insecureWebPreferences,
             spellcheck: false,
           },
         },
@@ -869,10 +890,44 @@ describe('ElectronPreferences (main process)', () => {
       const opts = prefs.getBrowserWindowOptions();
       expect(opts.title).toBe('Custom Title');
       expect(opts.width).toBe(1000);
-      expect(opts.webPreferences.contextIsolation).toBe(true);
-      expect(opts.webPreferences.nodeIntegration).toBe(false);
       expect(opts.webPreferences.spellcheck).toBe(false);
-      expect(opts.webPreferences.preload).toContain('preload.js');
+
+      const expectedLocked = {
+        contextIsolation: true,
+        nodeIntegration: false,
+        nodeIntegrationInWorker: false,
+        nodeIntegrationInSubFrames: false,
+        sandbox: true,
+        webviewTag: false,
+        webSecurity: true,
+        allowRunningInsecureContent: false,
+        experimentalFeatures: false,
+        plugins: false,
+        enableRemoteModule: false,
+        navigateOnDragDrop: false,
+        preload: path.resolve(__dirname, '../../preload.js'),
+      };
+
+      expect(opts.webPreferences).toMatchObject(expectedLocked);
+      expect(opts.webPreferences).not.toHaveProperty('enableBlinkFeatures');
+      expect(opts.webPreferences).not.toHaveProperty('additionalArguments');
+      expect(opts.webPreferences).not.toHaveProperty('commandLineSwitches');
+
+      // Direct options.webPreferences without browserWindowOverrides also cannot weaken protections
+      const directPrefs = createPrefs({
+        webPreferences: insecureWebPreferences,
+      });
+      const directOpts = directPrefs.getBrowserWindowOptions();
+      expect(directOpts.webPreferences).toMatchObject(expectedLocked);
+      expect(directOpts.webPreferences).not.toHaveProperty(
+        'enableBlinkFeatures'
+      );
+      expect(directOpts.webPreferences).not.toHaveProperty(
+        'additionalArguments'
+      );
+      expect(directOpts.webPreferences).not.toHaveProperty(
+        'commandLineSwitches'
+      );
     });
 
     it.fails(
@@ -1218,6 +1273,221 @@ describe('ElectronPreferences (main process)', () => {
       win.webContents.emit('dom-ready');
       expect(win.webContents.send).not.toHaveBeenCalled();
       prefs.close();
+    });
+
+    it('blocks in-window navigation, subframe navigation, redirects, webviews, and popups while opening http/https links externally', async () => {
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const prefs = createPrefs();
+      const win = prefs.show();
+
+      const loadUrlOrder = win.loadURL.mock.invocationCallOrder[0];
+      expect(win.webContents.setWindowOpenHandler).toHaveBeenCalledTimes(1);
+      expect(
+        win.webContents.setWindowOpenHandler.mock.invocationCallOrder[0]
+      ).toBeLessThan(loadUrlOrder);
+
+      for (const guardedEvent of [
+        'will-navigate',
+        'will-frame-navigate',
+        'will-redirect',
+        'will-attach-webview',
+      ]) {
+        const callIndex = win.webContents.on.mock.calls.findIndex(
+          ([eventName]) => eventName === guardedEvent
+        );
+        expect(callIndex).toBeGreaterThanOrEqual(0);
+        expect(
+          win.webContents.on.mock.invocationCallOrder[callIndex]
+        ).toBeLessThan(loadUrlOrder);
+      }
+
+      // Electron 22+ will-navigate event shape (event.url without deprecated 2nd arg)
+      const httpsEvent = {
+        preventDefault: vi.fn(),
+        url: '  HTTPS://EXAMPLE.COM/docs?page=1  ',
+      };
+      win.webContents.emit('will-navigate', httpsEvent);
+      expect(httpsEvent.preventDefault).toHaveBeenCalledTimes(1);
+      expect(electronMock.shell.openExternal).toHaveBeenCalledTimes(1);
+      expect(electronMock.shell.openExternal).toHaveBeenCalledWith(
+        'https://example.com/docs?page=1'
+      );
+
+      // Legacy will-navigate shape with positional url argument
+      const httpEvent = { preventDefault: vi.fn() };
+      win.webContents.emit('will-navigate', httpEvent, 'http://example.org');
+      expect(httpEvent.preventDefault).toHaveBeenCalledTimes(1);
+      expect(electronMock.shell.openExternal).toHaveBeenLastCalledWith(
+        'http://example.org/'
+      );
+
+      electronMock.shell.openExternal.mockClear();
+      const disallowedUrls = [
+        'file:///etc/passwd',
+        'javascript:alert(1)',
+        'data:text/html,<script>alert(1)</script>',
+        'mailto:user@example.com',
+        'smb://evil.example/share',
+        'about:blank',
+        '',
+        '   ',
+        'not a valid url',
+        null,
+        undefined,
+      ];
+
+      for (const blockedUrl of disallowedUrls) {
+        const navEvent = { preventDefault: vi.fn(), url: blockedUrl };
+        win.webContents.emit('will-navigate', navEvent, blockedUrl);
+        expect(navEvent.preventDefault).toHaveBeenCalledTimes(1);
+
+        const openResult = win.webContents.invokeWindowOpenHandler({
+          url: blockedUrl,
+        });
+        expect(openResult).toEqual({ action: 'deny' });
+      }
+      expect(electronMock.shell.openExternal).not.toHaveBeenCalled();
+
+      // Missing details object in setWindowOpenHandler still denies cleanly
+      expect(win.webContents.invokeWindowOpenHandler(undefined)).toEqual({
+        action: 'deny',
+      });
+      expect(electronMock.shell.openExternal).not.toHaveBeenCalled();
+
+      // setWindowOpenHandler denies popup and delegates http:/https: externally
+      const popupResult = win.webContents.invokeWindowOpenHandler({
+        url: 'https://electronjs.org/docs',
+      });
+      expect(popupResult).toEqual({ action: 'deny' });
+      expect(electronMock.shell.openExternal).toHaveBeenCalledTimes(1);
+      expect(electronMock.shell.openExternal).toHaveBeenCalledWith(
+        'https://electronjs.org/docs'
+      );
+
+      // will-frame-navigate blocks subframe navigations without calling openExternal,
+      // and leaves main-frame navigations to will-navigate
+      electronMock.shell.openExternal.mockClear();
+      const subframeEvent = {
+        preventDefault: vi.fn(),
+        isMainFrame: false,
+        url: 'https://example.com/iframe',
+      };
+      win.webContents.emit('will-frame-navigate', subframeEvent);
+      expect(subframeEvent.preventDefault).toHaveBeenCalledTimes(1);
+      expect(electronMock.shell.openExternal).not.toHaveBeenCalled();
+
+      const mainFrameEvent = {
+        preventDefault: vi.fn(),
+        isMainFrame: true,
+        url: 'https://example.com/main',
+      };
+      win.webContents.emit('will-frame-navigate', mainFrameEvent);
+      expect(mainFrameEvent.preventDefault).not.toHaveBeenCalled();
+      expect(electronMock.shell.openExternal).not.toHaveBeenCalled();
+
+      // will-redirect and will-attach-webview are prevented without opening externally
+      const redirectEvent = { preventDefault: vi.fn() };
+      win.webContents.emit(
+        'will-redirect',
+        redirectEvent,
+        'https://example.com/redirect'
+      );
+      expect(redirectEvent.preventDefault).toHaveBeenCalledTimes(1);
+      expect(electronMock.shell.openExternal).not.toHaveBeenCalled();
+
+      const webviewEvent = { preventDefault: vi.fn() };
+      win.webContents.emit(
+        'will-attach-webview',
+        webviewEvent,
+        {},
+        { src: 'https://example.com' }
+      );
+      expect(webviewEvent.preventDefault).toHaveBeenCalledTimes(1);
+      expect(electronMock.shell.openExternal).not.toHaveBeenCalled();
+
+      // Async rejection and sync throw from shell.openExternal are caught without leaking credentials, path, or query
+      electronMock.shell.openExternal.mockRejectedValueOnce(
+        new Error('no browser')
+      );
+      win.webContents.invokeWindowOpenHandler({
+        url: 'https://user:secret@example.com/private?token=abc123',
+      });
+      await vi.waitFor(() => {
+        expect(errorSpy).toHaveBeenCalledTimes(1);
+      });
+      expect(errorSpy.mock.calls[0][0]).toContain('https://example.com');
+      expect(errorSpy.mock.calls[0][0]).toContain('no browser');
+      expect(errorSpy.mock.calls[0][0]).not.toContain('secret');
+      expect(errorSpy.mock.calls[0][0]).not.toContain('/private');
+      expect(errorSpy.mock.calls[0][0]).not.toContain('abc123');
+
+      errorSpy.mockClear();
+      electronMock.shell.openExternal.mockImplementationOnce(() => {
+        throw new Error('sync open failure');
+      });
+      win.webContents.invokeWindowOpenHandler({
+        url: 'https://example.net/path?key=hidden',
+      });
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+      expect(errorSpy.mock.calls[0][0]).toContain('https://example.net');
+      expect(errorSpy.mock.calls[0][0]).toContain('sync open failure');
+      expect(errorSpy.mock.calls[0][0]).not.toContain('/path');
+      expect(errorSpy.mock.calls[0][0]).not.toContain('hidden');
+
+      prefs.close();
+    });
+
+    it('declares a strict Content-Security-Policy meta tag in assets/index.html and non-eval webpack devtool', () => {
+      const htmlPath = path.resolve(__dirname, '../../assets/index.html');
+      const html = fs.readFileSync(htmlPath, 'utf8');
+      const dom = new JSDOM(html);
+      const cspMetas = dom.window.document.querySelectorAll(
+        'meta[http-equiv="Content-Security-Policy" i]'
+      );
+
+      expect(cspMetas).toHaveLength(1);
+      expect(dom.window.document.head.contains(cspMetas[0])).toBe(true);
+      const csp = cspMetas[0].getAttribute('content') || '';
+      const directives = {};
+      for (const part of csp
+        .split(';')
+        .map((segment) => segment.trim())
+        .filter(Boolean)) {
+        const [rawName, ...values] = part.split(/\s+/);
+        const name = rawName.toLowerCase();
+        expect(Object.prototype.hasOwnProperty.call(directives, name)).toBe(
+          false
+        );
+        directives[name] = values.join(' ');
+      }
+
+      expect(directives).toEqual({
+        'default-src': "'none'",
+        'script-src': "'self'",
+        'style-src': "'self' 'unsafe-inline'",
+        'img-src': "'self' data: https:",
+        'font-src': "'self' data:",
+        'worker-src': "'none'",
+        'object-src': "'none'",
+        'base-uri': "'none'",
+        'form-action': "'none'",
+      });
+
+      const webpackConfigFactory = require('../../webpack.config.js');
+      const defaultConfig = webpackConfigFactory();
+      const nullArgvConfig = webpackConfigFactory({}, null);
+      const prodConfig = webpackConfigFactory({}, { mode: 'production' });
+      const devConfig = webpackConfigFactory({}, { mode: 'development' });
+
+      expect(defaultConfig.mode).toBe('production');
+      expect(defaultConfig.devtool).toBe(false);
+      expect(nullArgvConfig.mode).toBe('production');
+      expect(nullArgvConfig.devtool).toBe(false);
+      expect(prodConfig.mode).toBe('production');
+      expect(prodConfig.devtool).toBe(false);
+      expect(devConfig.mode).toBe('development');
+      expect(devConfig.devtool).toBe('cheap-module-source-map');
+      expect(String(devConfig.devtool)).not.toContain('eval');
     });
   });
 });

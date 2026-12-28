@@ -24,11 +24,20 @@ export function createElectronMock() {
   class MockWebContents extends EventEmitter {
     constructor(isDestroyedFn = () => false) {
       super();
+      this._windowOpenHandler = null;
+      this.on = vi.fn((event, listener) => super.on(event, listener));
       this.openDevTools = vi.fn();
       this.executeJavaScript = vi.fn().mockResolvedValue(0);
       this.insertCSS = vi.fn().mockResolvedValue('css-key');
       this.send = vi.fn();
       this.isDestroyed = vi.fn(() => isDestroyedFn());
+      this.setWindowOpenHandler = vi.fn((handler) => {
+        this._windowOpenHandler = handler;
+      });
+    }
+
+    invokeWindowOpenHandler(details) {
+      return this._windowOpenHandler?.(details);
     }
   }
 
@@ -121,6 +130,10 @@ export function createElectronMock() {
     ),
   };
 
+  const shell = {
+    openExternal: vi.fn().mockResolvedValue(undefined),
+  };
+
   function reset() {
     ipcMainEmitter.removeAllListeners();
     ipcRendererEmitter.removeAllListeners();
@@ -151,6 +164,7 @@ export function createElectronMock() {
       .mockImplementation((buf) =>
         buf.toString('utf8').replace(/^encrypted:/, '')
       );
+    shell.openExternal.mockReset().mockResolvedValue(undefined);
   }
 
   return {
@@ -162,6 +176,7 @@ export function createElectronMock() {
     webContents,
     dialog,
     safeStorage,
+    shell,
     browserWindowInstances,
     exposedApis,
     reset,
