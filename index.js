@@ -436,9 +436,10 @@ class ElectronPreferences extends EventEmitter2 {
     });
 
     ipcMain.on('restoreDefaults', (_) => {
-      this.preferences = this.defaults;
-      this._saveInBackground();
-      this.broadcast();
+      console.warn(
+        "DEPRECATED: 'restoreDefaults' IPC channel has been deprecated and will be removed in a future version. Use 'resetToDefaults' instead."
+      );
+      this.resetToDefaults();
     });
 
     ipcMain.on('getDefaults', (event) => {
@@ -604,16 +605,16 @@ class ElectronPreferences extends EventEmitter2 {
       });
       this._saveInBackground();
       this.broadcast();
-    } else if (!_.isUndefined(key) && !_.isUndefined(value)) {
+    } else if (_.isUndefined(key)) {
+      // Key is undefined
+      return _.cloneDeep(this.preferences);
+    } else if (!_.isUndefined(value)) {
       _.set(this.preferences, key, value);
       this._saveInBackground();
       this.broadcast();
-    } else if (_.isUndefined(value)) {
+    } else {
       // Value is undefined
       return _.cloneDeep(_.get(this.preferences, key));
-    } else {
-      // Key is undefined
-      return _.cloneDeep(this.preferences);
     }
   }
 
@@ -639,7 +640,7 @@ class ElectronPreferences extends EventEmitter2 {
     };
 
     const defaultWebPreferences = {
-      devTools: this.options.debug,
+      devTools: Boolean(this.options.debug),
     };
 
     const unOverridableWebPreferences = {
@@ -656,7 +657,7 @@ class ElectronPreferences extends EventEmitter2 {
       enableRemoteModule: false,
       navigateOnDragDrop: false,
       preload: path.join(__dirname, './preload.js'),
-      devTools: this.options.debug ? true : undefined,
+      ...(this.options.debug ? { devTools: true } : {}),
     };
 
     // User provided `browserWindow`, we load those

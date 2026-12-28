@@ -267,15 +267,15 @@ describe('ElectronPreferences (main process)', () => {
       });
     });
 
-    it.fails(
-      'returns a deep clone of all preferences when value() is called with no arguments (GH #226)',
-      () => {
-        const prefs = createPrefs();
-        const all = prefs.value();
+    it('returns a deep clone of all preferences when value() is called with no arguments (GH #226)', () => {
+      const prefs = createPrefs();
+      const all = prefs.value();
 
-        expect(all).toEqual(prefs.preferences);
-      }
-    );
+      expect(all).toEqual(prefs.preferences);
+      expect(all).not.toBe(prefs.preferences);
+      all.about.firstName = 'Mutated';
+      expect(prefs.preferences.about.firstName).toBe('Ada');
+    });
 
     it('returns a Promise from save() that persists formatted JSON atomically (GH #216)', async () => {
       const prefs = createPrefs();
@@ -807,7 +807,7 @@ describe('ElectronPreferences (main process)', () => {
       expect(Object.isFrozen(emitted)).toBe(true);
     });
 
-    it('forwards sendButtonClick, showOpenDialog, restoreDefaults, resetToDefaults, encrypt, and decrypt IPC', () => {
+    it('forwards sendButtonClick, showOpenDialog, encrypt, and decrypt IPC', () => {
       const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
       const prefs = createPrefs();
       const clickHandler = vi.fn();
@@ -823,14 +823,6 @@ describe('ElectronPreferences (main process)', () => {
         })
       ).toEqual(['/tmp/file.txt']);
 
-      prefs.value('about.firstName', 'Modified');
-      electronMock.ipcMain.emitAsync('restoreDefaults');
-      expect(prefs.value('about.firstName')).toBe('Ada');
-
-      prefs.value('about.firstName', 'ModifiedAgain');
-      electronMock.ipcMain.emitAsync('resetToDefaults');
-      expect(prefs.value('about.firstName')).toBe('Ada');
-
       const encrypted = electronMock.ipcMain.emitSync('encrypt', 'my-password');
       expect(electronMock.ipcMain.emitSync('decrypt', encrypted)).toBe(
         'my-password'
@@ -840,6 +832,61 @@ describe('ElectronPreferences (main process)', () => {
       expect(electronMock.ipcMain.emitSync('encrypt', 'my-password')).toBe('');
       expect(electronMock.ipcMain.emitSync('decrypt', encrypted)).toBe('');
       expect(warnSpy).toHaveBeenCalledTimes(2);
+    });
+
+    it('handles resetToDefaults IPC without warning and deprecates restoreDefaults by delegating to resetToDefaults() (GH #223)', async () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const wc = { send: vi.fn() };
+      electronMock.webContents.setAllWebContents([wc]);
+
+      const prefs = createPrefs();
+      const resetSpy = vi.spyOn(prefs, 'resetToDefaults');
+
+      prefs.value('about.firstName', 'Modified');
+      await vi.waitFor(() => {
+        const saved = JSON.parse(fs.readFileSync(dataStore, 'utf8'));
+        expect(saved.about.firstName).toBe('Modified');
+      });
+      wc.send.mockClear();
+
+      electronMock.ipcMain.emitAsync('resetToDefaults');
+
+      expect(resetSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy).not.toHaveBeenCalled();
+      expect(prefs.preferences).toEqual(prefs.defaults);
+      expect(wc.send).toHaveBeenCalledWith(
+        'preferencesUpdated',
+        prefs.defaults
+      );
+      await vi.waitFor(() => {
+        const saved = JSON.parse(fs.readFileSync(dataStore, 'utf8'));
+        expect(saved).toEqual(prefs.defaults);
+      });
+
+      resetSpy.mockClear();
+      prefs.value('about.firstName', 'ModifiedAgain');
+      await vi.waitFor(() => {
+        const saved = JSON.parse(fs.readFileSync(dataStore, 'utf8'));
+        expect(saved.about.firstName).toBe('ModifiedAgain');
+      });
+      wc.send.mockClear();
+
+      electronMock.ipcMain.emitAsync('restoreDefaults');
+
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalledWith(
+        "DEPRECATED: 'restoreDefaults' IPC channel has been deprecated and will be removed in a future version. Use 'resetToDefaults' instead."
+      );
+      expect(resetSpy).toHaveBeenCalledTimes(1);
+      expect(prefs.preferences).toEqual(prefs.defaults);
+      expect(wc.send).toHaveBeenCalledWith(
+        'preferencesUpdated',
+        prefs.defaults
+      );
+      await vi.waitFor(() => {
+        const saved = JSON.parse(fs.readFileSync(dataStore, 'utf8'));
+        expect(saved).toEqual(prefs.defaults);
+      });
     });
 
     it('handles showPreferences and closePreferences IPC channels', () => {
@@ -930,23 +977,63 @@ describe('ElectronPreferences (main process)', () => {
       );
     });
 
-    it.fails(
-      'preserves webPreferences.devTools when debug is falsy (GH #227)',
-      () => {
-        const prefs = createPrefs({
-          debug: false,
-          browserWindowOverrides: {
-            webPreferences: {
-              devTools: true,
-            },
-          },
-        });
+    it('preserves webPreferences.devTools when debug is falsy (GH #227)', () => {
+      const defaultPrefs = createPrefs();
+      const defaultOpts = defaultPrefs.getBrowserWindowOptions();
+      expect(defaultOpts.webPreferences.devTools).toBe(false);
 
-        expect(prefs.getBrowserWindowOptions().webPreferences.devTools).toBe(
-          true
-        );
-      }
-    );
+      const overridePrefs = createPrefs({
+        debug: false,
+        browserWindowOverrides: {
+          webPreferences: {
+            devTools: true,
+          },
+        },
+      });
+      const overrideOpts = overridePrefs.getBrowserWindowOptions();
+      expect(overrideOpts.webPreferences.devTools).toBe(true);
+
+      const directPrefs = createPrefs({
+        debug: false,
+        webPreferences: {
+          devTools: true,
+        },
+      });
+      const directOpts = directPrefs.getBrowserWindowOptions();
+      expect(directOpts.webPreferences.devTools).toBe(true);
+
+      const partialPrefs = createPrefs({
+        debug: false,
+        browserWindowOverrides: {
+          webPreferences: {
+            spellcheck: false,
+          },
+        },
+      });
+      const partialOpts = partialPrefs.getBrowserWindowOptions();
+      expect(partialOpts.webPreferences.devTools).toBe(false);
+
+      const noDebugPrefs = createPrefs({
+        browserWindowOverrides: {
+          webPreferences: {
+            spellcheck: false,
+          },
+        },
+      });
+      const noDebugOpts = noDebugPrefs.getBrowserWindowOptions();
+      expect(noDebugOpts.webPreferences.devTools).toBe(false);
+
+      const debugPrefs = createPrefs({
+        debug: true,
+        browserWindowOverrides: {
+          webPreferences: {
+            devTools: false,
+          },
+        },
+      });
+      const debugOpts = debugPrefs.getBrowserWindowOptions();
+      expect(debugOpts.webPreferences.devTools).toBe(true);
+    });
 
     it('creates window, applies menu, shows on ready-to-show, loads custom CSS via insertCSS and selects section via IPC, focuses on repeat show, and closes', async () => {
       const customCssPath = path.join(tempDir, 'custom.css');
