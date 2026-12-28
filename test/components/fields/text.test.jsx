@@ -51,4 +51,40 @@ describe('TextField', () => {
     );
     expect(screen.getByLabelText('Email')).toHaveAttribute('type', 'email');
   });
+
+  it('preserves numeric values including 0 without PropTypes warnings', () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    try {
+      const { rerender } = render(
+        <TextField
+          field={{ label: 'Count', key: 'count', type: 'number' }}
+          value={0}
+          onChange={vi.fn()}
+        />
+      );
+      expect(screen.getByLabelText('Count')).toHaveValue(0);
+
+      rerender(
+        <TextField
+          field={{ label: 'Count', key: 'count', type: 'number' }}
+          value={42}
+          onChange={vi.fn()}
+        />
+      );
+      expect(screen.getByLabelText('Count')).toHaveValue(42);
+
+      rerender(
+        <TextField
+          field={{ label: 'Code', key: 'code', type: 'text' }}
+          value={0}
+          onChange={vi.fn()}
+        />
+      );
+      expect(screen.getByLabelText('Code')).toHaveValue('0');
+      expect(errorSpy).not.toHaveBeenCalled();
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
 });

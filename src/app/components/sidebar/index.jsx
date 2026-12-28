@@ -12,10 +12,18 @@ class Sidebar extends React.Component {
   }
 
   render() {
-    const { preferences } = this;
+    const { preferences, activeSection } = this;
+    const { hiddenMap } = this.props;
+    const visibleSectionIds = (this.sections || [])
+      .filter((section) => !isFieldHidden(section, preferences, hiddenMap))
+      .map((section) => section.id);
+    const tabStopSectionId = visibleSectionIds.includes(activeSection)
+      ? activeSection
+      : visibleSectionIds[0];
 
     const sections = this.sections.map((section) => {
-      const isActive = this.activeSection === section.id;
+      const isActive = activeSection === section.id;
+      const isTabStop = tabStopSectionId === section.id;
       let className = 'sidebar-section';
       if (isActive) {
         className += ' active';
@@ -31,7 +39,7 @@ class Sidebar extends React.Component {
           key={section.id}
           allPreferences={preferences}
           field={section}
-          hiddenMap={this.props.hiddenMap}
+          hiddenMap={hiddenMap}
         >
           <li
             ref={(el) => {
@@ -46,7 +54,7 @@ class Sidebar extends React.Component {
             id={`tab-${section.id}`}
             aria-selected={isActive}
             aria-controls={`tabpanel-${section.id}`}
-            tabIndex={isActive ? 0 : -1}
+            tabIndex={isTabStop ? 0 : -1}
             aria-label={section.label}
             onClick={this.selectSection.bind(this, section.id)}
           >
@@ -92,7 +100,7 @@ class Sidebar extends React.Component {
   }
 
   onTablistKeyDown(e) {
-    if (e.repeat) {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) {
       return;
     }
 
@@ -118,6 +126,10 @@ class Sidebar extends React.Component {
     }
 
     e.preventDefault();
+
+    if (e.repeat) {
+      return;
+    }
 
     const { activeSection, sections, preferences } = this;
     const { hiddenMap } = this.props;

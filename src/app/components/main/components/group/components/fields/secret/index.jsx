@@ -13,13 +13,6 @@ class SecretField extends React.Component {
     };
   }
 
-  componentDidMount() {
-    const appElement = document.querySelector('#window');
-    if (appElement) {
-      ReactModal.setAppElement(appElement);
-    }
-  }
-
   render() {
     return (
       <div className={`field field-secret key-${this.field.key}`}>

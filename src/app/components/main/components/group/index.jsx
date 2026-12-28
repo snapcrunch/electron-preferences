@@ -58,7 +58,6 @@ class Group extends React.Component {
           >
             <Field
               field={field}
-              key={idx}
               value={this.preferences[field.key]}
               onChange={this.onFieldChange.bind(this, field.key)}
             />

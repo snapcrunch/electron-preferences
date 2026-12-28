@@ -93,7 +93,7 @@ const AcceleratorField = ({ field, value, onChange }) => {
       <div className="field-label">{field.label}</div>
       <input
         type="text"
-        value={(pressing && accelerator) || value}
+        value={(pressing && accelerator) || value || ''}
         aria-label={field.label}
         onKeyDown={handleKeyDown}
         onKeyUp={handleKeyUp}

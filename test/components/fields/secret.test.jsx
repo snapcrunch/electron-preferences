@@ -94,16 +94,25 @@ describe('SecretField', () => {
 
   it('controls the modal input with updatedSecret state instead of undefined this.value (GH #220)', () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    let unmount;
 
     try {
-      render(
+      const rendered = render(
         <SecretField
-          field={{ label: 'Token', key: 'token', type: 'secret' }}
-          value=""
+          field={{
+            label: 'Token',
+            key: 'token',
+            type: 'secret',
+            modalCloseTimeoutMS: 0,
+          }}
+          value={null}
           onChange={vi.fn()}
         />,
         { container: appRoot }
       );
+      unmount = rendered.unmount;
+
+      expect(screen.getByLabelText('secret')).toHaveValue('');
 
       fireEvent.click(screen.getByRole('button', { name: 'Change' }));
       const modalInput = screen.getByLabelText('Token');
@@ -111,17 +120,54 @@ describe('SecretField', () => {
 
       // A controlled React input reflects state updates on the value attribute
       expect(modalInput.getAttribute('value')).toBe('typed-secret');
+
+      // Closing and reopening clears the controlled input back to empty string
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Change' }));
+      const reopenedInput = screen.getByLabelText('Token');
+      expect(reopenedInput).toHaveValue('');
+      expect(reopenedInput.getAttribute('value')).toBe('');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
       expect(errorSpy).not.toHaveBeenCalled();
     } finally {
+      if (unmount) {
+        unmount();
+      }
       errorSpy.mockRestore();
     }
   });
 
-  it('passes modalCloseTimeoutMS to ReactModal with default fallback (GH #220)', () => {
+  it('passes modalCloseTimeoutMS to ReactModal for 0, custom, and default timeouts (GH #220)', () => {
     vi.useFakeTimers();
+    let unmount;
 
     try {
-      const { rerender } = render(
+      const rendered = render(
+        <SecretField
+          field={{
+            label: 'Token',
+            key: 'token',
+            type: 'secret',
+            modalCloseTimeoutMS: 0,
+          }}
+          value=""
+          onChange={vi.fn()}
+        />,
+        { container: appRoot }
+      );
+      unmount = rendered.unmount;
+
+      // 0ms timeout closes immediately on Cancel
+      fireEvent.click(screen.getByRole('button', { name: 'Change' }));
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+      // Custom 250ms timeout
+      rendered.rerender(
         <SecretField
           field={{
             label: 'Token',
@@ -131,8 +177,7 @@ describe('SecretField', () => {
           }}
           value=""
           onChange={vi.fn()}
-        />,
-        { container: appRoot }
+        />
       );
 
       fireEvent.click(screen.getByRole('button', { name: 'Change' }));
@@ -150,7 +195,7 @@ describe('SecretField', () => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
       // Default 100ms timeout when modalCloseTimeoutMS is omitted
-      rerender(
+      rendered.rerender(
         <SecretField
           field={{ label: 'Token', key: 'token', type: 'secret' }}
           value=""
@@ -170,6 +215,9 @@ describe('SecretField', () => {
       });
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     } finally {
+      if (unmount) {
+        unmount();
+      }
       vi.useRealTimers();
     }
   });

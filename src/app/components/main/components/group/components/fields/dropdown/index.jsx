@@ -6,7 +6,11 @@ import PropTypes from 'prop-types';
 class DropdownField extends React.Component {
   render() {
     const options = this.options.map((option, idx) => (
-      <option value={option.value} key={idx} aria-label={option.label}>
+      <option
+        value={option.value == null ? '' : String(option.value)}
+        key={idx}
+        aria-label={option.label}
+      >
         {option.label}
       </option>
     ));
@@ -16,7 +20,7 @@ class DropdownField extends React.Component {
         <div className="field-label">{this.label}</div>
         <select
           onChange={this.onChange.bind(this)}
-          value={this.value}
+          value={String(this.value)}
           aria-label={this.label}
         >
           <option value="">-- Select One --</option>
@@ -32,7 +36,7 @@ class DropdownField extends React.Component {
   }
 
   get value() {
-    return this.props.value || '';
+    return this.props.value ?? '';
   }
 
   get label() {
@@ -54,7 +58,11 @@ class DropdownField extends React.Component {
 
 DropdownField.propTypes = {
   field: PropTypes.object,
-  value: PropTypes.string,
+  value: PropTypes.oneOfType([
+    PropTypes.string,
+    PropTypes.number,
+    PropTypes.bool,
+  ]),
   onChange: PropTypes.func,
 };
 

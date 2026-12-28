@@ -58,7 +58,7 @@ describe('CheckboxField', () => {
     };
 
     try {
-      render(
+      const { rerender } = render(
         <CheckboxField field={singleField} value={true} onChange={onChange} />
       );
 
@@ -67,6 +67,14 @@ describe('CheckboxField', () => {
 
       fireEvent.click(checkbox);
       expect(onChange).toHaveBeenCalledWith([]);
+
+      rerender(
+        <CheckboxField field={singleField} value={false} onChange={onChange} />
+      );
+      expect(checkbox).not.toBeChecked();
+
+      fireEvent.click(checkbox);
+      expect(onChange).toHaveBeenLastCalledWith(['yes']);
       expect(errorSpy).not.toHaveBeenCalled();
     } finally {
       errorSpy.mockRestore();

@@ -101,6 +101,12 @@ describe('AcceleratorField', () => {
       fireEvent.keyDown(input, { keyCode: 16, which: 16, shiftKey: true });
       expect(onChange).toHaveBeenLastCalledWith('Shift');
 
+      fireEvent.keyDown(input, { keyCode: 18, which: 18, altKey: true });
+      expect(onChange).toHaveBeenLastCalledWith('Alt');
+
+      fireEvent.keyDown(input, { keyCode: 91, which: 91, metaKey: true });
+      expect(onChange).toHaveBeenLastCalledWith('Meta');
+
       // Multiple simultaneous modifiers should not emit a single-modifier shortcut
       onChange.mockClear();
       fireEvent.keyDown(input, {
@@ -155,5 +161,32 @@ describe('AcceleratorField', () => {
     // Single modifier is permitted by allowOnlyModifier
     fireEvent.keyDown(input, { keyCode: 16, which: 16, shiftKey: true });
     expect(onChange).toHaveBeenCalledWith('Shift');
+  });
+
+  it('stays controlled when value is undefined without console warnings', () => {
+    const onChange = vi.fn();
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    try {
+      render(
+        <AcceleratorField
+          field={{ label: 'Shortcut', key: 'shortcut', type: 'accelerator' }}
+          onChange={onChange}
+        />
+      );
+
+      const input = screen.getByLabelText('Shortcut');
+      expect(input).toHaveValue('');
+
+      fireEvent.keyDown(input, { keyCode: 75, which: 75, ctrlKey: true });
+      expect(input).toHaveValue('Control+K');
+      expect(onChange).toHaveBeenCalledWith('Control+K');
+
+      fireEvent.keyUp(input);
+      expect(input).toHaveValue('');
+      expect(errorSpy).not.toHaveBeenCalled();
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 });

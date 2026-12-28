@@ -23,19 +23,20 @@ class ListField extends React.Component {
     this.saveItem = this.saveItem.bind(this);
   }
 
-  componentDidMount() {
-    const appElement = document.querySelector('#window');
-    if (appElement) {
-      ReactModal.setAppElement(appElement);
+  componentDidUpdate() {
+    const { length } = this.value;
+    const clampedIndex =
+      length > 0
+        ? Math.min(Math.max(this.state.selectedIndex, 0), length - 1)
+        : 0;
+    if (clampedIndex !== this.state.selectedIndex) {
+      this.setState({ selectedIndex: clampedIndex });
     }
   }
 
   render() {
     const selectedIndex = this.getSelectedIndex();
-    const selectedValue =
-      selectedIndex >= 0 && this.value[selectedIndex] != null
-        ? this.value[selectedIndex]
-        : '';
+    const selectedValue = selectedIndex >= 0 ? String(selectedIndex) : '';
 
     return (
       <div className={`field field-list key-${this.field.key}`}>
@@ -52,7 +53,7 @@ class ListField extends React.Component {
               onChange={this.selectItem}
             >
               {this.value.map((item, index) => (
-                <option value={item} key={index} aria-label={item}>
+                <option value={String(index)} key={index} aria-label={item}>
                   {item}
                 </option>
               ))}
@@ -118,7 +119,7 @@ class ListField extends React.Component {
               <div className="ep-list-modal-button-container">
                 <button
                   className="ep-list-modal-button"
-                  onClick={this.cancelAdd.bind(this)}
+                  onClick={this.cancelAdd}
                   aria-label="Cancel"
                 >
                   Cancel
@@ -126,7 +127,7 @@ class ListField extends React.Component {
                 {(this.addItemValidator.test(this.state.itemToAdd) && (
                   <button
                     className="ep-list-modal-button"
-                    onClick={this.saveItem.bind(this)}
+                    onClick={this.saveItem}
                     aria-label="Save"
                   >
                     Save
@@ -134,7 +135,7 @@ class ListField extends React.Component {
                 )) || (
                   <button
                     className="ep-list-modal-button"
-                    disabled="disabled"
+                    disabled
                     aria-label="Save"
                   >
                     Save
@@ -150,7 +151,13 @@ class ListField extends React.Component {
   }
 
   selectItem(e) {
-    this.setState({ selectedIndex: e.target.selectedIndex });
+    const nextIndex =
+      e.target.selectedIndex >= 0
+        ? e.target.selectedIndex
+        : Number.parseInt(e.target.value, 10);
+    if (Number.isInteger(nextIndex) && nextIndex >= 0) {
+      this.setState({ selectedIndex: nextIndex });
+    }
   }
 
   itemToAddChanged(e) {

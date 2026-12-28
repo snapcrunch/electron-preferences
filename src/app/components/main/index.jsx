@@ -23,7 +23,7 @@ class Main extends React.Component {
 
     const groups = this.form.groups.map((group, idx) => (
       <HideableComponent
-        key={idx}
+        key={`${section.id}-${idx}`}
         field={group}
         allPreferences={preferences}
         hiddenMap={this.props.hiddenMap}

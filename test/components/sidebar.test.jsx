@@ -121,6 +121,28 @@ describe('Sidebar', () => {
       expect(enterNotCanceled).toBe(true);
       expect(onSelectSection).not.toHaveBeenCalled();
 
+      // Repeated arrow keys call preventDefault without switching tabs
+      const repeatNotCanceled = fireEvent.keyDown(tablist, {
+        key: 'ArrowDown',
+        repeat: true,
+      });
+      expect(repeatNotCanceled).toBe(false);
+      expect(onSelectSection).not.toHaveBeenCalled();
+
+      // Modified arrow keys are ignored
+      const altNotCanceled = fireEvent.keyDown(tablist, {
+        key: 'ArrowDown',
+        altKey: true,
+      });
+      expect(altNotCanceled).toBe(true);
+      expect(onSelectSection).not.toHaveBeenCalled();
+
+      // Legacy keyCode-only events still navigate and move focus
+      const legacyNotCanceled = fireEvent.keyDown(tablist, { keyCode: 40 });
+      expect(legacyNotCanceled).toBe(false);
+      expect(onSelectSection).toHaveBeenLastCalledWith('notes');
+      expect(screen.getByRole('tab', { name: 'Notes' })).toHaveFocus();
+
       expect(errorSpy).not.toHaveBeenCalled();
     } finally {
       window.removeEventListener('error', onWindowError);
@@ -175,7 +197,7 @@ describe('Sidebar', () => {
     expect(onSelectSection).toHaveBeenLastCalledWith('first');
     expect(screen.getByRole('tab', { name: 'First' })).toHaveFocus();
 
-    // Active section itself is hidden: ArrowDown selects first visible, ArrowUp selects last visible
+    // Active section itself is hidden: roving tabIndex falls back to first visible tab
     rerender(
       <Sidebar
         sections={sectionsWithHidden}
@@ -185,6 +207,16 @@ describe('Sidebar', () => {
         onSelectSection={onSelectSection}
       />
     );
+    expect(screen.getByRole('tab', { name: 'First' })).toHaveAttribute(
+      'tabindex',
+      '0'
+    );
+    expect(screen.getByRole('tab', { name: 'Last' })).toHaveAttribute(
+      'tabindex',
+      '-1'
+    );
+
+    // ArrowDown selects first visible, ArrowUp selects last visible
     fireEvent.keyDown(tablist, { key: 'ArrowDown' });
     expect(onSelectSection).toHaveBeenLastCalledWith('first');
 
