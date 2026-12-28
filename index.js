@@ -227,6 +227,16 @@ function isWindowUsable(win) {
   );
 }
 
+function definedEntries(obj) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+    return {};
+  }
+
+  return Object.fromEntries(
+    Object.entries(obj).filter(([, value]) => value !== undefined)
+  );
+}
+
 function isPathWithinDirectory(baseDir, targetPath) {
   const relative = path.relative(baseDir, targetPath);
   return (
@@ -636,7 +646,6 @@ class ElectronPreferences extends EventEmitter2 {
       maximizable: false,
       backgroundColor: '#E7E7E7',
       show: false,
-      webPreferences: this.options.webPreferences,
     };
 
     const defaultWebPreferences = {
@@ -671,7 +680,8 @@ class ElectronPreferences extends EventEmitter2 {
     // Object.assign is shallow, let's process browserWindow.webPreferences
     browserWindowOptions.webPreferences = Object.assign(
       defaultWebPreferences,
-      browserWindowOptions.webPreferences,
+      definedEntries(this.options.webPreferences),
+      definedEntries(this.options.browserWindowOverrides?.webPreferences),
       unOverridableWebPreferences
     );
     delete browserWindowOptions.webPreferences.enableBlinkFeatures;

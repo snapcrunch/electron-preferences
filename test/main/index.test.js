@@ -267,14 +267,49 @@ describe('ElectronPreferences (main process)', () => {
       });
     });
 
-    it('returns a deep clone of all preferences when value() is called with no arguments (GH #226)', () => {
-      const prefs = createPrefs();
-      const all = prefs.value();
+    it('returns a deep clone of all preferences when value() is called with no arguments or undefined key, and preserves falsy writes (GH #226)', async () => {
+      const wc = { send: vi.fn() };
+      electronMock.webContents.setAllWebContents([wc]);
 
-      expect(all).toEqual(prefs.preferences);
-      expect(all).not.toBe(prefs.preferences);
-      all.about.firstName = 'Mutated';
-      expect(prefs.preferences.about.firstName).toBe('Ada');
+      const prefs = createPrefs();
+      const saveSpy = vi.spyOn(prefs, 'save');
+
+      const clones = [
+        prefs.value(),
+        prefs.value(undefined),
+        prefs.value(undefined, 'ignored'),
+      ];
+      for (const all of clones) {
+        expect(all).toEqual(prefs.preferences);
+        expect(all).not.toBe(prefs.preferences);
+        all.about.firstName = 'Mutated';
+        expect(prefs.preferences.about.firstName).toBe('Ada');
+      }
+
+      expect(prefs.value('about.firstName', undefined)).toBe('Ada');
+      expect(wc.send).not.toHaveBeenCalled();
+      expect(saveSpy).not.toHaveBeenCalled();
+
+      prefs.value('flags.enabled', false);
+      prefs.value('flags.count', 0);
+      prefs.value('flags.empty', '');
+      prefs.value('flags.nullable', null);
+
+      expect(prefs.value('flags.enabled')).toBe(false);
+      expect(prefs.value('flags.count')).toBe(0);
+      expect(prefs.value('flags.empty')).toBe('');
+      expect(prefs.value('flags.nullable')).toBeNull();
+      expect(wc.send).toHaveBeenCalledTimes(4);
+
+      await vi.waitFor(() => {
+        const saved = JSON.parse(fs.readFileSync(dataStore, 'utf8'));
+        expect(saved.flags).toEqual({
+          enabled: false,
+          count: 0,
+          empty: '',
+          nullable: null,
+        });
+      });
     });
 
     it('returns a Promise from save() that persists formatted JSON atomically (GH #216)', async () => {
@@ -977,7 +1012,7 @@ describe('ElectronPreferences (main process)', () => {
       );
     });
 
-    it('preserves webPreferences.devTools when debug is falsy (GH #227)', () => {
+    it('preserves webPreferences.devTools when debug is falsy and merges webPreferences safely (GH #227)', () => {
       const defaultPrefs = createPrefs();
       const defaultOpts = defaultPrefs.getBrowserWindowOptions();
       expect(defaultOpts.webPreferences.devTools).toBe(false);
@@ -1033,6 +1068,97 @@ describe('ElectronPreferences (main process)', () => {
       });
       const debugOpts = debugPrefs.getBrowserWindowOptions();
       expect(debugOpts.webPreferences.devTools).toBe(true);
+
+      const titleOverridePrefs = createPrefs({
+        debug: false,
+        webPreferences: {
+          devTools: true,
+        },
+        browserWindowOverrides: {
+          title: 'Custom',
+        },
+      });
+      const titleOpts = titleOverridePrefs.getBrowserWindowOptions();
+      expect(titleOpts.title).toBe('Custom');
+      expect(titleOpts.webPreferences.devTools).toBe(true);
+
+      const mergedPrefs = createPrefs({
+        debug: false,
+        webPreferences: {
+          devTools: true,
+        },
+        browserWindowOverrides: {
+          webPreferences: {
+            spellcheck: false,
+          },
+        },
+      });
+      const mergedOpts = mergedPrefs.getBrowserWindowOptions();
+      expect(mergedOpts.webPreferences.devTools).toBe(true);
+      expect(mergedOpts.webPreferences.spellcheck).toBe(false);
+
+      const disableOverridePrefs = createPrefs({
+        debug: false,
+        webPreferences: {
+          devTools: true,
+        },
+        browserWindowOverrides: {
+          webPreferences: {
+            devTools: false,
+          },
+        },
+      });
+      const disableOpts = disableOverridePrefs.getBrowserWindowOptions();
+      expect(disableOpts.webPreferences.devTools).toBe(false);
+
+      const undefDevToolsPrefs = createPrefs({
+        debug: false,
+        browserWindowOverrides: {
+          webPreferences: {
+            devTools: undefined,
+          },
+        },
+      });
+      const undefDevToolsOpts = undefDevToolsPrefs.getBrowserWindowOptions();
+      expect(undefDevToolsOpts.webPreferences.devTools).toBe(false);
+
+      const undefWebPrefs = createPrefs({
+        debug: false,
+        webPreferences: {
+          devTools: true,
+        },
+        browserWindowOverrides: {
+          webPreferences: undefined,
+        },
+      });
+      const undefWebOpts = undefWebPrefs.getBrowserWindowOptions();
+      expect(undefWebOpts.webPreferences.devTools).toBe(true);
+
+      const truthyDebugPrefs = createPrefs({
+        debug: 1,
+        browserWindowOverrides: {
+          webPreferences: {
+            devTools: false,
+          },
+        },
+      });
+      const truthyDebugOpts = truthyDebugPrefs.getBrowserWindowOptions();
+      expect(truthyDebugOpts.webPreferences.devTools).toBe(true);
+
+      const zeroDebugPrefs = createPrefs({ debug: 0 });
+      const zeroDebugOpts = zeroDebugPrefs.getBrowserWindowOptions();
+      expect(zeroDebugOpts.webPreferences.devTools).toBe(false);
+
+      const zeroOverridePrefs = createPrefs({
+        debug: 0,
+        browserWindowOverrides: {
+          webPreferences: {
+            devTools: true,
+          },
+        },
+      });
+      const zeroOverrideOpts = zeroOverridePrefs.getBrowserWindowOptions();
+      expect(zeroOverrideOpts.webPreferences.devTools).toBe(true);
     });
 
     it('creates window, applies menu, shows on ready-to-show, loads custom CSS via insertCSS and selects section via IPC, focuses on repeat show, and closes', async () => {
