@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { screen, fireEvent } from '@testing-library/react';
+import { screen, fireEvent, act } from '@testing-library/react';
 
 describe('Renderer App (src/app/index.jsx)', () => {
   let selectSectionHandler;
@@ -309,5 +309,60 @@ describe('Renderer App (src/app/index.jsx)', () => {
     });
 
     expect(globalThis.api.evaluateHideFunctions).not.toHaveBeenCalled();
+  });
+
+  it('registers #window as ReactModal app element and opens list/secret modals without warnings (GH #221)', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    globalThis.api.getSections.mockReturnValue([
+      {
+        id: 'modals',
+        label: 'Modals',
+        icon: 'lock',
+        form: {
+          groups: [
+            {
+              label: 'Modal Fields',
+              fields: [
+                { label: 'Foods', key: 'foods', type: 'list' },
+                { label: 'Token', key: 'token', type: 'secret' },
+              ],
+            },
+          ],
+        },
+      },
+    ]);
+    globalThis.api.getPreferences.mockReturnValue({
+      modals: { foods: ['Pizza'], token: '' },
+    });
+
+    try {
+      await import('../../src/app/index.jsx');
+
+      const unexpectedMountErrors = errorSpy.mock.calls.filter(
+        (args) => !String(args[0] ?? '').includes('ReactDOM.render')
+      );
+      expect(unexpectedMountErrors).toEqual([]);
+      errorSpy.mockClear();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      act(() => {
+        vi.advanceTimersByTime(100);
+      });
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Change' }));
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      act(() => {
+        vi.advanceTimersByTime(100);
+      });
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+      expect(errorSpy).not.toHaveBeenCalled();
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 });

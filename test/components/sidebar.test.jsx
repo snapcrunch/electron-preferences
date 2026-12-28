@@ -58,8 +58,9 @@ describe('Sidebar', () => {
     expect(onSelectSection).toHaveBeenCalledWith('secret');
   });
 
-  it.fails('navigates between tabs using arrow keys (GH #196)', () => {
+  it('navigates between tabs using arrow keys and moves focus (GH #196)', () => {
     const onSelectSection = vi.fn();
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const errors = [];
     const onWindowError = (event) => {
       event.preventDefault();
@@ -68,7 +69,7 @@ describe('Sidebar', () => {
 
     window.addEventListener('error', onWindowError);
     try {
-      render(
+      const { rerender } = render(
         <Sidebar
           sections={baseSections.slice(0, 2)}
           activeSection="about"
@@ -78,12 +79,148 @@ describe('Sidebar', () => {
       );
 
       const tablist = screen.getByRole('tablist');
-      fireEvent.keyDown(tablist, { key: 'ArrowDown', keyCode: 40 });
+      const downNotCanceled = fireEvent.keyDown(tablist, {
+        key: 'ArrowDown',
+        keyCode: 40,
+      });
 
+      expect(downNotCanceled).toBe(false);
       expect(errors).toEqual([]);
       expect(onSelectSection).toHaveBeenCalledWith('notes');
+      expect(screen.getByRole('tab', { name: 'Notes' })).toHaveFocus();
+
+      // Wrapping forward from last tab selects and focuses first tab
+      rerender(
+        <Sidebar
+          sections={baseSections.slice(0, 2)}
+          activeSection="notes"
+          preferences={{}}
+          onSelectSection={onSelectSection}
+        />
+      );
+      fireEvent.keyDown(tablist, { key: 'ArrowRight' });
+      expect(onSelectSection).toHaveBeenLastCalledWith('about');
+      expect(screen.getByRole('tab', { name: 'About' })).toHaveFocus();
+
+      // Wrapping backward from first tab selects and focuses last tab
+      rerender(
+        <Sidebar
+          sections={baseSections.slice(0, 2)}
+          activeSection="about"
+          preferences={{}}
+          onSelectSection={onSelectSection}
+        />
+      );
+      fireEvent.keyDown(tablist, { key: 'ArrowUp' });
+      expect(onSelectSection).toHaveBeenLastCalledWith('notes');
+      expect(screen.getByRole('tab', { name: 'Notes' })).toHaveFocus();
+
+      // Non-arrow keys are not intercepted
+      onSelectSection.mockClear();
+      const enterNotCanceled = fireEvent.keyDown(tablist, { key: 'Enter' });
+      expect(enterNotCanceled).toBe(true);
+      expect(onSelectSection).not.toHaveBeenCalled();
+
+      expect(errorSpy).not.toHaveBeenCalled();
     } finally {
       window.removeEventListener('error', onWindowError);
+      errorSpy.mockRestore();
     }
+  });
+
+  it('skips hidden sections via hideFunction and hiddenMap during arrow-key navigation (GH #196)', () => {
+    const onSelectSection = vi.fn();
+    const sectionsWithHidden = [
+      { id: 'first', label: 'First', icon: 'single-01' },
+      {
+        id: 'hidden-fn',
+        label: 'Hidden Fn',
+        icon: 'lock',
+        hideFunction: (prefs) => !prefs.showFn,
+      },
+      {
+        id: 'hidden-map',
+        label: 'Hidden Map',
+        icon: 'lock',
+        _hideFunctionId: 'section:2',
+      },
+      { id: 'last', label: 'Last', icon: 'folder-15' },
+    ];
+
+    const { rerender } = render(
+      <Sidebar
+        sections={sectionsWithHidden}
+        activeSection="first"
+        preferences={{ showFn: false }}
+        hiddenMap={{ 'section:2': true }}
+        onSelectSection={onSelectSection}
+      />
+    );
+
+    const tablist = screen.getByRole('tablist');
+    fireEvent.keyDown(tablist, { key: 'ArrowDown' });
+    expect(onSelectSection).toHaveBeenLastCalledWith('last');
+    expect(screen.getByRole('tab', { name: 'Last' })).toHaveFocus();
+
+    rerender(
+      <Sidebar
+        sections={sectionsWithHidden}
+        activeSection="last"
+        preferences={{ showFn: false }}
+        hiddenMap={{ 'section:2': true }}
+        onSelectSection={onSelectSection}
+      />
+    );
+    fireEvent.keyDown(tablist, { key: 'ArrowLeft' });
+    expect(onSelectSection).toHaveBeenLastCalledWith('first');
+    expect(screen.getByRole('tab', { name: 'First' })).toHaveFocus();
+
+    // Active section itself is hidden: ArrowDown selects first visible, ArrowUp selects last visible
+    rerender(
+      <Sidebar
+        sections={sectionsWithHidden}
+        activeSection="hidden-fn"
+        preferences={{ showFn: false }}
+        hiddenMap={{ 'section:2': true }}
+        onSelectSection={onSelectSection}
+      />
+    );
+    fireEvent.keyDown(tablist, { key: 'ArrowDown' });
+    expect(onSelectSection).toHaveBeenLastCalledWith('first');
+
+    fireEvent.keyDown(tablist, { key: 'ArrowUp' });
+    expect(onSelectSection).toHaveBeenLastCalledWith('last');
+
+    // Single visible section does not spuriously invoke onSelectSection
+    onSelectSection.mockClear();
+    rerender(
+      <Sidebar
+        sections={[{ id: 'only', label: 'Only', icon: 'single-01' }]}
+        activeSection="only"
+        preferences={{}}
+        onSelectSection={onSelectSection}
+      />
+    );
+    fireEvent.keyDown(tablist, { key: 'ArrowDown' });
+    expect(onSelectSection).not.toHaveBeenCalled();
+
+    // Zero visible sections is a safe no-op
+    rerender(
+      <Sidebar
+        sections={[
+          {
+            id: 'none',
+            label: 'None',
+            icon: 'lock',
+            hideFunction: () => true,
+          },
+        ]}
+        activeSection="none"
+        preferences={{}}
+        onSelectSection={onSelectSection}
+      />
+    );
+    fireEvent.keyDown(tablist, { key: 'ArrowDown' });
+    expect(onSelectSection).not.toHaveBeenCalled();
   });
 });

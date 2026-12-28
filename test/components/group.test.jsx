@@ -7,6 +7,7 @@ import Group from '../../src/app/components/main/components/group/index.jsx';
 describe('Group', () => {
   it('renders group label, maps known field types, skips unknown types, and applies field hideFunction', () => {
     const onFieldChange = vi.fn();
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const group = {
       label: 'Profile',
       fields: [
@@ -22,26 +23,31 @@ describe('Group', () => {
       ],
     };
 
-    render(
-      <Group
-        groupId="about"
-        group={group}
-        preferences={{ firstName: 'Ada', age: '36' }}
-        allPreferences={{ showHidden: false }}
-        onFieldChange={onFieldChange}
-      />
-    );
+    try {
+      render(
+        <Group
+          groupId="about"
+          group={group}
+          preferences={{ firstName: 'Ada', age: '36' }}
+          allPreferences={{ showHidden: false }}
+          onFieldChange={onFieldChange}
+        />
+      );
 
-    expect(screen.getByText('Profile')).toBeInTheDocument();
-    expect(screen.getByLabelText('First Name')).toHaveValue('Ada');
-    expect(screen.getByLabelText('Age')).toHaveAttribute('type', 'number');
-    expect(screen.queryByText('Unknown')).not.toBeInTheDocument();
-    expect(screen.queryByLabelText('Hidden Field')).not.toBeInTheDocument();
+      expect(screen.getByText('Profile')).toBeInTheDocument();
+      expect(screen.getByLabelText('First Name')).toHaveValue('Ada');
+      expect(screen.getByLabelText('Age')).toHaveAttribute('type', 'number');
+      expect(screen.queryByText('Unknown')).not.toBeInTheDocument();
+      expect(screen.queryByLabelText('Hidden Field')).not.toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText('First Name'), {
-      target: { value: 'Grace' },
-    });
-    expect(onFieldChange).toHaveBeenCalledWith('firstName', 'Grace');
+      fireEvent.change(screen.getByLabelText('First Name'), {
+        target: { value: 'Grace' },
+      });
+      expect(onFieldChange).toHaveBeenCalledWith('firstName', 'Grace');
+      expect(errorSpy).not.toHaveBeenCalled();
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 
   it('omits group-label element when group has no label', () => {

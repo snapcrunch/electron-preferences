@@ -141,4 +141,40 @@ describe('ListField', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Move up' }));
     expect(onChange).toHaveBeenLastCalledWith(['First', 'Second', 'Third']);
   });
+
+  it('controls select value cleanly and removes items without React warnings (GH #221, #229)', () => {
+    const onChange = vi.fn();
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    try {
+      const field = {
+        label: 'Items',
+        key: 'items',
+        type: 'list',
+      };
+
+      const { container, rerender } = render(
+        <ListField field={field} value={['One', 'Two']} onChange={onChange} />,
+        { container: appRoot }
+      );
+
+      const select = container.querySelector('select.ep-list');
+      expect(select).toHaveValue('One');
+
+      fireEvent.change(select, { target: { value: 'Two' } });
+      expect(select).toHaveValue('Two');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+      expect(onChange).toHaveBeenCalledWith(['One']);
+
+      // Removing down to an empty list keeps select controlled without warnings
+      rerender(<ListField field={field} value={[]} onChange={onChange} />);
+      expect(select.value).toBe('');
+      expect(select.options).toHaveLength(0);
+
+      expect(errorSpy).not.toHaveBeenCalled();
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
 });

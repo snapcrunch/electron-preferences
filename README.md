@@ -234,6 +234,15 @@ Allow modifier-only shortcuts to be set, like `Alt`
 Require a modifier (ctrl, alt, shift, meta) to be used in the accelerator shortcut.
 
 ### `button`
+Clicking the button sends an IPC event that emits a `'click'` event on the `ElectronPreferences` instance with the field's `key` (e.g. `preferences.on('click', (key) => { ... })`).
+
+##### `buttonLabel`
+`string`
+Text displayed inside the button. Default `'Click Here'`.
+
+##### `hideLabel`
+`boolean`
+Hide the field label displayed above the button when set to `true`. Default `false`.
 
 ### `checkbox`
 

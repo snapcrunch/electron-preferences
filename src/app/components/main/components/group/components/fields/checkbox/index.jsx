@@ -98,7 +98,7 @@ class CheckboxField extends React.Component {
 
 CheckboxField.propTypes = {
   field: PropTypes.object,
-  value: PropTypes.array,
+  value: PropTypes.oneOfType([PropTypes.array, PropTypes.bool]),
   onChange: PropTypes.func,
 };
 

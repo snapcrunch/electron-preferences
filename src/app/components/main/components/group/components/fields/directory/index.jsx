@@ -137,7 +137,10 @@ class DirectoryField extends React.Component {
 
 DirectoryField.propTypes = {
   field: PropTypes.object,
-  value: PropTypes.string,
+  value: PropTypes.oneOfType([
+    PropTypes.string,
+    PropTypes.arrayOf(PropTypes.string),
+  ]),
   onChange: PropTypes.func,
 };
 

@@ -13,6 +13,13 @@ class SecretField extends React.Component {
     };
   }
 
+  componentDidMount() {
+    const appElement = document.querySelector('#window');
+    if (appElement) {
+      ReactModal.setAppElement(appElement);
+    }
+  }
+
   render() {
     return (
       <div className={`field field-secret key-${this.field.key}`}>
@@ -34,14 +41,14 @@ class SecretField extends React.Component {
           shouldCloseOnOverlayClick={true}
           isOpen={this.state.showInputModal}
           contentLabel="Set your secret"
-          closeTimeoutMS={this.modalCloseTimeoutMs}
+          closeTimeoutMS={this.modalCloseTimeoutMS}
         >
           <div className="secret-modal">
             <h3>Set your secret:</h3>
             <input
               type="text"
               onChange={this.onChange.bind(this)}
-              value={this.value}
+              value={this.state.updatedSecret}
               aria-label={this.label}
             />
             <div className="buttons">
@@ -84,7 +91,7 @@ class SecretField extends React.Component {
   }
 
   get modalCloseTimeoutMS() {
-    return this.field.modalCloseTimeoutMS || 100;
+    return this.field.modalCloseTimeoutMS ?? 100;
   }
 
   saveSecret() {
