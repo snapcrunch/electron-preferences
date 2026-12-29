@@ -267,15 +267,50 @@ describe('ElectronPreferences (main process)', () => {
       });
     });
 
-    it.fails(
-      'returns a deep clone of all preferences when value() is called with no arguments (GH #226)',
-      () => {
-        const prefs = createPrefs();
-        const all = prefs.value();
+    it('returns a deep clone of all preferences when value() is called with no arguments or undefined key, and preserves falsy writes (GH #226)', async () => {
+      const wc = { send: vi.fn() };
+      electronMock.webContents.setAllWebContents([wc]);
 
+      const prefs = createPrefs();
+      const saveSpy = vi.spyOn(prefs, 'save');
+
+      const clones = [
+        prefs.value(),
+        prefs.value(undefined),
+        prefs.value(undefined, 'ignored'),
+      ];
+      for (const all of clones) {
         expect(all).toEqual(prefs.preferences);
+        expect(all).not.toBe(prefs.preferences);
+        all.about.firstName = 'Mutated';
+        expect(prefs.preferences.about.firstName).toBe('Ada');
       }
-    );
+
+      expect(prefs.value('about.firstName', undefined)).toBe('Ada');
+      expect(wc.send).not.toHaveBeenCalled();
+      expect(saveSpy).not.toHaveBeenCalled();
+
+      prefs.value('flags.enabled', false);
+      prefs.value('flags.count', 0);
+      prefs.value('flags.empty', '');
+      prefs.value('flags.nullable', null);
+
+      expect(prefs.value('flags.enabled')).toBe(false);
+      expect(prefs.value('flags.count')).toBe(0);
+      expect(prefs.value('flags.empty')).toBe('');
+      expect(prefs.value('flags.nullable')).toBeNull();
+      expect(wc.send).toHaveBeenCalledTimes(4);
+
+      await vi.waitFor(() => {
+        const saved = JSON.parse(fs.readFileSync(dataStore, 'utf8'));
+        expect(saved.flags).toEqual({
+          enabled: false,
+          count: 0,
+          empty: '',
+          nullable: null,
+        });
+      });
+    });
 
     it('returns a Promise from save() that persists formatted JSON atomically (GH #216)', async () => {
       const prefs = createPrefs();
@@ -807,7 +842,7 @@ describe('ElectronPreferences (main process)', () => {
       expect(Object.isFrozen(emitted)).toBe(true);
     });
 
-    it('forwards sendButtonClick, showOpenDialog, restoreDefaults, resetToDefaults, encrypt, and decrypt IPC', () => {
+    it('forwards sendButtonClick, showOpenDialog, encrypt, and decrypt IPC', () => {
       const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
       const prefs = createPrefs();
       const clickHandler = vi.fn();
@@ -823,14 +858,6 @@ describe('ElectronPreferences (main process)', () => {
         })
       ).toEqual(['/tmp/file.txt']);
 
-      prefs.value('about.firstName', 'Modified');
-      electronMock.ipcMain.emitAsync('restoreDefaults');
-      expect(prefs.value('about.firstName')).toBe('Ada');
-
-      prefs.value('about.firstName', 'ModifiedAgain');
-      electronMock.ipcMain.emitAsync('resetToDefaults');
-      expect(prefs.value('about.firstName')).toBe('Ada');
-
       const encrypted = electronMock.ipcMain.emitSync('encrypt', 'my-password');
       expect(electronMock.ipcMain.emitSync('decrypt', encrypted)).toBe(
         'my-password'
@@ -840,6 +867,61 @@ describe('ElectronPreferences (main process)', () => {
       expect(electronMock.ipcMain.emitSync('encrypt', 'my-password')).toBe('');
       expect(electronMock.ipcMain.emitSync('decrypt', encrypted)).toBe('');
       expect(warnSpy).toHaveBeenCalledTimes(2);
+    });
+
+    it('handles resetToDefaults IPC without warning and deprecates restoreDefaults by delegating to resetToDefaults() (GH #223)', async () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const wc = { send: vi.fn() };
+      electronMock.webContents.setAllWebContents([wc]);
+
+      const prefs = createPrefs();
+      const resetSpy = vi.spyOn(prefs, 'resetToDefaults');
+
+      prefs.value('about.firstName', 'Modified');
+      await vi.waitFor(() => {
+        const saved = JSON.parse(fs.readFileSync(dataStore, 'utf8'));
+        expect(saved.about.firstName).toBe('Modified');
+      });
+      wc.send.mockClear();
+
+      electronMock.ipcMain.emitAsync('resetToDefaults');
+
+      expect(resetSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy).not.toHaveBeenCalled();
+      expect(prefs.preferences).toEqual(prefs.defaults);
+      expect(wc.send).toHaveBeenCalledWith(
+        'preferencesUpdated',
+        prefs.defaults
+      );
+      await vi.waitFor(() => {
+        const saved = JSON.parse(fs.readFileSync(dataStore, 'utf8'));
+        expect(saved).toEqual(prefs.defaults);
+      });
+
+      resetSpy.mockClear();
+      prefs.value('about.firstName', 'ModifiedAgain');
+      await vi.waitFor(() => {
+        const saved = JSON.parse(fs.readFileSync(dataStore, 'utf8'));
+        expect(saved.about.firstName).toBe('ModifiedAgain');
+      });
+      wc.send.mockClear();
+
+      electronMock.ipcMain.emitAsync('restoreDefaults');
+
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalledWith(
+        "DEPRECATED: 'restoreDefaults' IPC channel has been deprecated and will be removed in a future version. Use 'resetToDefaults' instead."
+      );
+      expect(resetSpy).toHaveBeenCalledTimes(1);
+      expect(prefs.preferences).toEqual(prefs.defaults);
+      expect(wc.send).toHaveBeenCalledWith(
+        'preferencesUpdated',
+        prefs.defaults
+      );
+      await vi.waitFor(() => {
+        const saved = JSON.parse(fs.readFileSync(dataStore, 'utf8'));
+        expect(saved).toEqual(prefs.defaults);
+      });
     });
 
     it('handles showPreferences and closePreferences IPC channels', () => {
@@ -930,23 +1012,173 @@ describe('ElectronPreferences (main process)', () => {
       );
     });
 
-    it.fails(
-      'preserves webPreferences.devTools when debug is falsy (GH #227)',
-      () => {
-        const prefs = createPrefs({
+    const devToolsCases = [
+      {
+        name: 'default when debug is omitted',
+        overrides: {},
+        expected: { devTools: false },
+      },
+      {
+        name: 'debug: false with browserWindowOverrides devTools: true',
+        overrides: {
           debug: false,
-          browserWindowOverrides: {
-            webPreferences: {
-              devTools: true,
-            },
-          },
-        });
+          browserWindowOverrides: { webPreferences: { devTools: true } },
+        },
+        expected: { devTools: true },
+      },
+      {
+        name: 'debug: false with options.webPreferences devTools: true',
+        overrides: {
+          debug: false,
+          webPreferences: { devTools: true },
+        },
+        expected: { devTools: true },
+      },
+      {
+        name: 'debug: false with browserWindowOverrides omitting devTools',
+        overrides: {
+          debug: false,
+          browserWindowOverrides: { webPreferences: { spellcheck: false } },
+        },
+        expected: { devTools: false, spellcheck: false },
+      },
+      {
+        name: 'debug omitted with browserWindowOverrides omitting devTools',
+        overrides: {
+          browserWindowOverrides: { webPreferences: { spellcheck: false } },
+        },
+        expected: { devTools: false, spellcheck: false },
+      },
+      {
+        name: 'debug: true forces devTools: true over devTools: false',
+        overrides: {
+          debug: true,
+          browserWindowOverrides: { webPreferences: { devTools: false } },
+        },
+        expected: { devTools: true },
+      },
+      {
+        name: 'debug: false with webPreferences and title-only override',
+        overrides: {
+          debug: false,
+          webPreferences: { devTools: true },
+          browserWindowOverrides: { title: 'Custom' },
+        },
+        expectedTitle: 'Custom',
+        expected: { devTools: true },
+      },
+      {
+        name: 'debug: false merges webPreferences and overrides',
+        overrides: {
+          debug: false,
+          webPreferences: { devTools: true },
+          browserWindowOverrides: { webPreferences: { spellcheck: false } },
+        },
+        expected: { devTools: true, spellcheck: false },
+      },
+      {
+        name: 'debug: false lets overrides disable options devTools',
+        overrides: {
+          debug: false,
+          webPreferences: { devTools: true },
+          browserWindowOverrides: { webPreferences: { devTools: false } },
+        },
+        expected: { devTools: false },
+      },
+      {
+        name: 'debug: false ignores undefined devTools in overrides',
+        overrides: {
+          debug: false,
+          browserWindowOverrides: { webPreferences: { devTools: undefined } },
+        },
+        expected: { devTools: false },
+      },
+      {
+        name: 'debug: false keeps options devTools over undefined override',
+        overrides: {
+          debug: false,
+          webPreferences: { devTools: true },
+          browserWindowOverrides: { webPreferences: { devTools: undefined } },
+        },
+        expected: { devTools: true },
+      },
+      {
+        name: 'debug: false keeps devTools over undefined webPreferences',
+        overrides: {
+          debug: false,
+          webPreferences: { devTools: true },
+          browserWindowOverrides: { webPreferences: undefined },
+        },
+        expected: { devTools: true },
+      },
+      {
+        name: 'truthy non-boolean debug: 1 forces devTools: true',
+        overrides: {
+          debug: 1,
+          browserWindowOverrides: { webPreferences: { devTools: false } },
+        },
+        expected: { devTools: true },
+      },
+      {
+        name: 'falsy non-boolean debug: 0 defaults to false',
+        overrides: { debug: 0 },
+        expected: { devTools: false },
+      },
+      {
+        name: 'falsy non-boolean debug: 0 respects devTools: true override',
+        overrides: {
+          debug: 0,
+          browserWindowOverrides: { webPreferences: { devTools: true } },
+        },
+        expected: { devTools: true },
+      },
+    ];
 
-        expect(prefs.getBrowserWindowOptions().webPreferences.devTools).toBe(
-          true
-        );
+    it.each(devToolsCases)('merges webPreferences: $name (GH #227)', (c) => {
+      const prefs = createPrefs(c.overrides);
+      const opts = prefs.getBrowserWindowOptions();
+
+      expect(opts.webPreferences).toMatchObject(c.expected);
+      if (c.expectedTitle) {
+        expect(opts.title).toBe(c.expectedTitle);
       }
-    );
+    });
+
+    it('ignores __proto__ keys in webPreferences so prototype properties cannot bypass security stripping (GH #227)', () => {
+      const payload = JSON.parse(
+        '{"__proto__":{"enableBlinkFeatures":"ExecCommandInJavaScript","additionalArguments":["--no-sandbox"],"commandLineSwitches":["--disable-web-security"]}}'
+      );
+      const prefs = createPrefs({
+        browserWindowOverrides: {
+          webPreferences: payload,
+        },
+      });
+      const { webPreferences } = prefs.getBrowserWindowOptions();
+
+      expect(Object.getPrototypeOf(webPreferences)).toBe(Object.prototype);
+      expect(webPreferences.enableBlinkFeatures).toBeUndefined();
+      expect(webPreferences.additionalArguments).toBeUndefined();
+      expect(webPreferences.commandLineSwitches).toBeUndefined();
+      expect(webPreferences.devTools).toBe(false);
+    });
+
+    const badWebPrefs = [
+      { name: 'Buffer', value: Buffer.from('abc') },
+      { name: 'Array', value: ['not', 'plain'] },
+    ];
+
+    it.each(badWebPrefs)('ignores $name webPreferences (GH #227)', (c) => {
+      const prefs = createPrefs({
+        browserWindowOverrides: {
+          webPreferences: c.value,
+        },
+      });
+      const { webPreferences } = prefs.getBrowserWindowOptions();
+
+      expect(webPreferences.devTools).toBe(false);
+      expect(webPreferences.contextIsolation).toBe(true);
+      expect(webPreferences).not.toHaveProperty('0');
+    });
 
     it('creates window, applies menu, shows on ready-to-show, loads custom CSS via insertCSS and selects section via IPC, focuses on repeat show, and closes', async () => {
       const customCssPath = path.join(tempDir, 'custom.css');

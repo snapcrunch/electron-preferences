@@ -227,6 +227,18 @@ function isWindowUsable(win) {
   );
 }
 
+function definedEntries(obj) {
+  if (!_.isPlainObject(obj)) {
+    return {};
+  }
+
+  return Object.fromEntries(
+    Object.entries(obj).filter(
+      ([key, value]) => key !== '__proto__' && value !== undefined
+    )
+  );
+}
+
 function isPathWithinDirectory(baseDir, targetPath) {
   const relative = path.relative(baseDir, targetPath);
   return (
@@ -436,9 +448,10 @@ class ElectronPreferences extends EventEmitter2 {
     });
 
     ipcMain.on('restoreDefaults', (_) => {
-      this.preferences = this.defaults;
-      this._saveInBackground();
-      this.broadcast();
+      console.warn(
+        "DEPRECATED: 'restoreDefaults' IPC channel has been deprecated and will be removed in a future version. Use 'resetToDefaults' instead."
+      );
+      this.resetToDefaults();
     });
 
     ipcMain.on('getDefaults', (event) => {
@@ -604,16 +617,16 @@ class ElectronPreferences extends EventEmitter2 {
       });
       this._saveInBackground();
       this.broadcast();
-    } else if (!_.isUndefined(key) && !_.isUndefined(value)) {
+    } else if (_.isUndefined(key)) {
+      // Key is undefined
+      return _.cloneDeep(this.preferences);
+    } else if (!_.isUndefined(value)) {
       _.set(this.preferences, key, value);
       this._saveInBackground();
       this.broadcast();
-    } else if (_.isUndefined(value)) {
+    } else {
       // Value is undefined
       return _.cloneDeep(_.get(this.preferences, key));
-    } else {
-      // Key is undefined
-      return _.cloneDeep(this.preferences);
     }
   }
 
@@ -635,11 +648,10 @@ class ElectronPreferences extends EventEmitter2 {
       maximizable: false,
       backgroundColor: '#E7E7E7',
       show: false,
-      webPreferences: this.options.webPreferences,
     };
 
     const defaultWebPreferences = {
-      devTools: this.options.debug,
+      devTools: Boolean(this.options.debug),
     };
 
     const unOverridableWebPreferences = {
@@ -656,7 +668,7 @@ class ElectronPreferences extends EventEmitter2 {
       enableRemoteModule: false,
       navigateOnDragDrop: false,
       preload: path.join(__dirname, './preload.js'),
-      devTools: this.options.debug ? true : undefined,
+      ...(this.options.debug ? { devTools: true } : {}),
     };
 
     // User provided `browserWindow`, we load those
@@ -670,7 +682,8 @@ class ElectronPreferences extends EventEmitter2 {
     // Object.assign is shallow, let's process browserWindow.webPreferences
     browserWindowOptions.webPreferences = Object.assign(
       defaultWebPreferences,
-      browserWindowOptions.webPreferences,
+      definedEntries(this.options.webPreferences),
+      definedEntries(this.options.browserWindowOverrides?.webPreferences),
       unOverridableWebPreferences
     );
     delete browserWindowOptions.webPreferences.enableBlinkFeatures;

@@ -201,7 +201,12 @@ ipcRenderer.on('preferencesUpdated', (e, preferences) => {
 
 // Instruct the preferences service to update the preferences object from within the renderer.
 ipcRenderer.sendSync('setPreferences', { ... });
+
+// Reset preferences back to their default values.
+ipcRenderer.send('resetToDefaults');
 ```
+
+> **Note:** The legacy `'restoreDefaults'` IPC channel is deprecated and delegates to `'resetToDefaults'`; use `'resetToDefaults'` instead.
 
 
 ## Field Properties API
