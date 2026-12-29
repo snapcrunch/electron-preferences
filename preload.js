@@ -5,7 +5,7 @@ const electron = require('electron');
 const { contextBridge } = electron;
 const { ipcRenderer } = electron;
 
-let onPreferencesUpdatedHandler;
+const onPreferencesUpdatedHandlers = new Set();
 let onSelectSectionHandler;
 let pendingSection = null;
 
@@ -23,7 +23,15 @@ contextBridge.exposeInMainWorld('api', {
   sendButtonClick: (channel) => ipcRenderer.send('sendButtonClick', channel),
   encrypt: (secret) => ipcRenderer.sendSync('encrypt', secret),
   onPreferencesUpdated: (handler) => {
-    onPreferencesUpdatedHandler = handler;
+    if (typeof handler !== 'function') {
+      return () => {};
+    }
+
+    onPreferencesUpdatedHandlers.add(handler);
+
+    return () => {
+      onPreferencesUpdatedHandlers.delete(handler);
+    };
   },
   onSelectSection: (handler) => {
     if (typeof handler !== 'function') {
@@ -45,8 +53,13 @@ contextBridge.exposeInMainWorld('api', {
   },
 });
 ipcRenderer.on('preferencesUpdated', (e, preferences) => {
-  typeof onPreferencesUpdatedHandler === 'function' &&
-    onPreferencesUpdatedHandler(preferences);
+  for (const handler of [...onPreferencesUpdatedHandlers]) {
+    try {
+      handler(preferences);
+    } catch (error) {
+      console.error('Error in onPreferencesUpdated handler:', error);
+    }
+  }
 });
 ipcRenderer.on('selectSection', (e, section) => {
   if (typeof onSelectSectionHandler === 'function') {

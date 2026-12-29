@@ -126,17 +126,102 @@ describe('preload bridge (preload.js)', () => {
     );
   });
 
-  it('invokes registered onPreferencesUpdated handler and safely ignores events when none is registered', () => {
+  it('supports multiple onPreferencesUpdated subscribers, returns an idempotent unsubscribe callback, and safely ignores events when none are registered', () => {
     expect(() => {
       electronMock.ipcRenderer.emitFromMain('preferencesUpdated', { a: 1 });
     }).not.toThrow();
 
-    const handler = vi.fn();
-    api.onPreferencesUpdated(handler);
-    electronMock.ipcRenderer.emitFromMain('preferencesUpdated', { a: 2 });
+    const firstHandler = vi.fn();
+    const secondHandler = vi.fn();
+    const unsubscribeFirst = api.onPreferencesUpdated(firstHandler);
+    const unsubscribeSecond = api.onPreferencesUpdated(secondHandler);
 
+    electronMock.ipcRenderer.emitFromMain('preferencesUpdated', { a: 2 });
+    expect(firstHandler).toHaveBeenCalledTimes(1);
+    expect(firstHandler).toHaveBeenCalledWith({ a: 2 });
+    expect(secondHandler).toHaveBeenCalledTimes(1);
+    expect(secondHandler).toHaveBeenCalledWith({ a: 2 });
+
+    // Unsubscribing first handler is idempotent and leaves second intact
+    unsubscribeFirst();
+    unsubscribeFirst();
+    electronMock.ipcRenderer.emitFromMain('preferencesUpdated', { a: 3 });
+    expect(firstHandler).toHaveBeenCalledTimes(1);
+    expect(secondHandler).toHaveBeenCalledTimes(2);
+    expect(secondHandler).toHaveBeenLastCalledWith({ a: 3 });
+
+    unsubscribeSecond();
+    electronMock.ipcRenderer.emitFromMain('preferencesUpdated', { a: 4 });
+    expect(secondHandler).toHaveBeenCalledTimes(2);
+  });
+
+  it('ignores non-function inputs to onPreferencesUpdated without disturbing existing subscribers', () => {
+    const handler = vi.fn();
+    const unsubscribe = api.onPreferencesUpdated(handler);
+
+    const noopNull = api.onPreferencesUpdated(null);
+    const noopUndefined = api.onPreferencesUpdated(undefined);
+    const noopString = api.onPreferencesUpdated('not-a-function');
+
+    expect(() => {
+      noopNull();
+      noopUndefined();
+      noopString();
+    }).not.toThrow();
+
+    electronMock.ipcRenderer.emitFromMain('preferencesUpdated', { ok: true });
     expect(handler).toHaveBeenCalledTimes(1);
-    expect(handler).toHaveBeenCalledWith({ a: 2 });
+    expect(handler).toHaveBeenCalledWith({ ok: true });
+
+    unsubscribe();
+  });
+
+  it('iterates a snapshot of onPreferencesUpdated subscribers when a callback unsubscribes', () => {
+    let unsubscribeSecond;
+    const secondHandler = vi.fn();
+    let unsubscribeFirst;
+    const firstHandler = vi.fn(() => {
+      unsubscribeFirst();
+      unsubscribeSecond();
+    });
+
+    unsubscribeFirst = api.onPreferencesUpdated(firstHandler);
+    unsubscribeSecond = api.onPreferencesUpdated(secondHandler);
+
+    electronMock.ipcRenderer.emitFromMain('preferencesUpdated', { step: 1 });
+    expect(firstHandler).toHaveBeenCalledTimes(1);
+    expect(secondHandler).toHaveBeenCalledTimes(1);
+
+    electronMock.ipcRenderer.emitFromMain('preferencesUpdated', { step: 2 });
+    expect(firstHandler).toHaveBeenCalledTimes(1);
+    expect(secondHandler).toHaveBeenCalledTimes(1);
+  });
+
+  it('isolates errors thrown by an onPreferencesUpdated subscriber so other subscribers still run', () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const boom = new Error('subscriber failure');
+    const throwingHandler = vi.fn(() => {
+      throw boom;
+    });
+    const healthyHandler = vi.fn();
+
+    const unsubscribeThrowing = api.onPreferencesUpdated(throwingHandler);
+    const unsubscribeHealthy = api.onPreferencesUpdated(healthyHandler);
+
+    expect(() => {
+      electronMock.ipcRenderer.emitFromMain('preferencesUpdated', { v: 1 });
+    }).not.toThrow();
+
+    expect(throwingHandler).toHaveBeenCalledTimes(1);
+    expect(healthyHandler).toHaveBeenCalledTimes(1);
+    expect(healthyHandler).toHaveBeenCalledWith({ v: 1 });
+    expect(errorSpy).toHaveBeenCalledWith(
+      'Error in onPreferencesUpdated handler:',
+      boom
+    );
+
+    unsubscribeThrowing();
+    unsubscribeHealthy();
   });
 
   it('buffers selectSection events arriving before onSelectSection registration and supports unsubscribing', () => {

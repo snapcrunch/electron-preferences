@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, fireEvent } from '@testing-library/react';
 import Main from '../../src/app/components/main/index.jsx';
 
 const sections = [
@@ -79,5 +79,74 @@ describe('Main', () => {
     expect(screen.getByText('Other Group')).toBeInTheDocument();
     expect(screen.getByDisplayValue('555-1234')).toBeInTheDocument();
     expect(Element.prototype.scrollTo).toHaveBeenCalledWith({ top: 0 });
+  });
+
+  it('renders an empty tabpanel safely when activeSection is null or does not match any section', () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    try {
+      const { rerender } = render(
+        <Main
+          sections={sections}
+          activeSection={null}
+          preferences={{}}
+          onFieldChange={vi.fn()}
+        />
+      );
+
+      expect(screen.getByRole('tabpanel')).toBeEmptyDOMElement();
+
+      rerender(
+        <Main
+          sections={[]}
+          activeSection="missing-section"
+          preferences={{}}
+          onFieldChange={vi.fn()}
+        />
+      );
+
+      expect(screen.getByRole('tabpanel')).toBeEmptyDOMElement();
+      expect(Element.prototype.scrollTo).toHaveBeenCalledWith({ top: 0 });
+      expect(errorSpy).not.toHaveBeenCalled();
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('forwards the rendered section id as the third argument to onFieldChange', () => {
+    const onFieldChange = vi.fn();
+    const { rerender } = render(
+      <Main
+        sections={sections}
+        activeSection="about"
+        preferences={{ about: { name: 'Ada' }, other: { phone: '555-1234' } }}
+        onFieldChange={onFieldChange}
+      />
+    );
+
+    fireEvent.change(screen.getByLabelText('Name'), {
+      target: { value: 'Grace' },
+    });
+    expect(onFieldChange).toHaveBeenCalledTimes(1);
+    expect(onFieldChange).toHaveBeenCalledWith('name', 'Grace', 'about');
+
+    rerender(
+      <Main
+        sections={sections}
+        activeSection="other"
+        preferences={{ about: { name: 'Grace' }, other: { phone: '555-1234' } }}
+        onFieldChange={onFieldChange}
+      />
+    );
+
+    fireEvent.change(screen.getByLabelText('Phone'), {
+      target: { value: '555-9999' },
+    });
+    expect(onFieldChange).toHaveBeenCalledTimes(2);
+    expect(onFieldChange).toHaveBeenLastCalledWith(
+      'phone',
+      '555-9999',
+      'other'
+    );
   });
 });
