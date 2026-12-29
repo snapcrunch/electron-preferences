@@ -12,7 +12,6 @@ import { isFieldHidden } from './components/generic/hideable';
 import '../../scss/style.scss';
 
 const allSections = api.getSections();
-const initialPreferences = api.getPreferences();
 const config = api.getConfig() || {};
 
 const sections = Array.isArray(allSections)
@@ -123,7 +122,7 @@ class App extends React.Component {
     super(props);
 
     const normalizedPreferences = normalizePreferences(
-      initialPreferences,
+      api.getPreferences(),
       sections
     );
     const initialHiddenMap = getHiddenMap(normalizedPreferences);
@@ -142,14 +141,17 @@ class App extends React.Component {
 
     this._unsubscribeSelectSection = null;
     this._unsubscribePreferencesUpdated = null;
-    this._hasPendingSave = false;
-    this._lastSentPreferences = null;
+    this._inFlightSaves = [];
+    this._externalUpdateGeneration = 0;
     this._isUnmounted = false;
 
-    this._savePreferencesDebounced = debounce((prefsToSave) => {
-      this._hasPendingSave = false;
-      this._lastSentPreferences = _.cloneDeep(prefsToSave);
-      api.setPreferences(prefsToSave);
+    this._savePreferencesDebounced = debounce(({ preferences }) => {
+      if (this._isUnmounted) {
+        return;
+      }
+
+      this._inFlightSaves.push(_.cloneDeep(preferences));
+      api.setPreferences(preferences);
     }, getDebounceDelay(config.debounce));
 
     this.onSelectSection = this.onSelectSection.bind(this);
@@ -160,21 +162,53 @@ class App extends React.Component {
   componentDidMount() {
     this._isUnmounted = false;
 
-    if (typeof api.onSelectSection === 'function') {
-      this._unsubscribeSelectSection = api.onSelectSection((sectionId) => {
-        if (shouldEvaluateHideFunctions) {
-          const latestHiddenMap = getHiddenMap(this.state.preferences);
-          this.onSelectSection(sectionId, latestHiddenMap);
-        } else {
-          this.onSelectSection(sectionId);
-        }
-      });
-    }
+    const generationBeforeSubscribe = this._externalUpdateGeneration;
 
     if (typeof api.onPreferencesUpdated === 'function') {
       this._unsubscribePreferencesUpdated = api.onPreferencesUpdated(
         this.onPreferencesUpdated
       );
+    }
+
+    if (
+      !this._isUnmounted &&
+      this._externalUpdateGeneration === generationBeforeSubscribe
+    ) {
+      const latestPreferences = normalizePreferences(
+        api.getPreferences(),
+        sections
+      );
+
+      this.setState((prevState) => {
+        if (_.isEqual(latestPreferences, prevState.preferences)) {
+          return null;
+        }
+
+        const nextHiddenMap = getHiddenMap(latestPreferences);
+
+        return {
+          preferences: latestPreferences,
+          hiddenMap: nextHiddenMap,
+          activeSection: resolveActiveSection(
+            prevState.sections,
+            prevState.activeSection,
+            latestPreferences,
+            nextHiddenMap
+          ),
+        };
+      });
+    }
+
+    if (typeof api.onSelectSection === 'function') {
+      this._unsubscribeSelectSection = api.onSelectSection((sectionId) => {
+        if (this._isUnmounted) {
+          return;
+        }
+
+        this.onSelectSection(sectionId, {
+          refreshHiddenMap: shouldEvaluateHideFunctions,
+        });
+      });
     }
   }
 
@@ -191,8 +225,7 @@ class App extends React.Component {
       this._unsubscribePreferencesUpdated = null;
     }
 
-    this._hasPendingSave = false;
-    this._lastSentPreferences = null;
+    this._inFlightSaves = [];
     this._savePreferencesDebounced({ abort: true });
   }
 
@@ -205,10 +238,13 @@ class App extends React.Component {
     );
   }
 
-  onSelectSection(sectionId, updatedHiddenMap) {
+  onSelectSection(sectionId, { refreshHiddenMap = false } = {}) {
     this.setState((prevState) => {
-      const nextHiddenMap = updatedHiddenMap ?? prevState.hiddenMap;
-      const hasUpdatedHiddenMap = nextHiddenMap !== prevState.hiddenMap;
+      const nextHiddenMap = refreshHiddenMap
+        ? getHiddenMap(prevState.preferences)
+        : prevState.hiddenMap;
+      const hasUpdatedHiddenMap =
+        refreshHiddenMap && !_.isEqual(nextHiddenMap, prevState.hiddenMap);
       const targetSection = prevState.sections.find(
         (section) => section.id === sectionId
       );
@@ -246,24 +282,26 @@ class App extends React.Component {
   }
 
   onPreferencesUpdated(updatedPreferences) {
+    if (this._isUnmounted) {
+      return;
+    }
+
     const normalizedIncoming = normalizePreferences(
       updatedPreferences,
       sections
     );
 
     if (
-      this._lastSentPreferences !== null &&
-      _.isEqual(normalizedIncoming, this._lastSentPreferences)
+      this._inFlightSaves.length > 0 &&
+      _.isEqual(normalizedIncoming, this._inFlightSaves[0])
     ) {
-      this._lastSentPreferences = null;
-      if (this._hasPendingSave) {
-        return;
-      }
-    } else {
-      this._savePreferencesDebounced({ abort: true });
-      this._hasPendingSave = false;
-      this._lastSentPreferences = null;
+      this._inFlightSaves.shift();
+      return;
     }
+
+    this._externalUpdateGeneration += 1;
+    this._savePreferencesDebounced({ abort: true });
+    this._inFlightSaves = [];
 
     const nextHiddenMap = getHiddenMap(normalizedIncoming);
 
@@ -280,6 +318,7 @@ class App extends React.Component {
   }
 
   onFieldChange(key, value) {
+    const generation = this._externalUpdateGeneration;
     let nextPreferencesToSave = null;
 
     this.setState(
@@ -313,9 +352,14 @@ class App extends React.Component {
         };
       },
       () => {
-        if (!this._isUnmounted && nextPreferencesToSave !== null) {
-          this._hasPendingSave = true;
-          this._savePreferencesDebounced(nextPreferencesToSave);
+        if (
+          !this._isUnmounted &&
+          this._externalUpdateGeneration === generation &&
+          nextPreferencesToSave !== null
+        ) {
+          this._savePreferencesDebounced({
+            preferences: nextPreferencesToSave,
+          });
         }
       }
     );

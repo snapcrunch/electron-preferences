@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
+import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { screen, fireEvent, act } from '@testing-library/react';
+import { render, screen, fireEvent, act } from '@testing-library/react';
 
 describe('Renderer App (src/app/index.jsx)', () => {
   let selectSectionHandler;
@@ -842,6 +843,414 @@ describe('Renderer App (src/app/index.jsx)', () => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
       expect(appWindow).not.toHaveAttribute('aria-hidden');
 
+      expect(errorSpy).not.toHaveBeenCalled();
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('tracks multiple in-flight saves in FIFO order so earlier echoes preserve pending local edits', async () => {
+    await mountApp();
+
+    const nameInput = screen.getByLabelText('First Name');
+
+    // Save 1
+    fireEvent.change(nameInput, { target: { value: 'Save 1' } });
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+    expect(globalThis.api.setPreferences).toHaveBeenCalledTimes(1);
+    expect(globalThis.api.setPreferences).toHaveBeenLastCalledWith({
+      about: { firstName: 'Save 1' },
+      notes: {},
+    });
+
+    // Save 2 before echo 1 arrives
+    fireEvent.change(nameInput, { target: { value: 'Save 2' } });
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+    expect(globalThis.api.setPreferences).toHaveBeenCalledTimes(2);
+    expect(globalThis.api.setPreferences).toHaveBeenLastCalledWith({
+      about: { firstName: 'Save 2' },
+      notes: {},
+    });
+
+    // Pending local edit 3 (debounced, not yet sent)
+    fireEvent.change(nameInput, { target: { value: 'Edit 3' } });
+    expect(nameInput).toHaveValue('Edit 3');
+
+    // Echo 1 arrives: shifts Save 1, preserves Edit 3 and its pending timer
+    act(() => {
+      preferencesUpdatedHandler({
+        about: { firstName: 'Save 1' },
+        notes: {},
+      });
+    });
+    expect(nameInput).toHaveValue('Edit 3');
+
+    // Echo 2 arrives: shifts Save 2, still preserves Edit 3 and its pending timer
+    act(() => {
+      preferencesUpdatedHandler({
+        about: { firstName: 'Save 2' },
+        notes: {},
+      });
+    });
+    expect(nameInput).toHaveValue('Edit 3');
+
+    // Pending Edit 3 flushes after debounce delay
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+    expect(globalThis.api.setPreferences).toHaveBeenCalledTimes(3);
+    expect(globalThis.api.setPreferences).toHaveBeenLastCalledWith({
+      about: { firstName: 'Edit 3' },
+      notes: {},
+    });
+  });
+
+  it('skips redundant evaluateHideFunctions IPC when an idle own-save echo arrives', async () => {
+    globalThis.api.getSections.mockReturnValue([
+      {
+        id: 'about',
+        label: 'About',
+        icon: 'single-01',
+        form: {
+          groups: [
+            {
+              label: 'Identity',
+              fields: [
+                { label: 'First Name', key: 'firstName', type: 'text' },
+                {
+                  label: 'Extra Info',
+                  key: 'extra',
+                  type: 'text',
+                  _hideFunctionId: 'field:0:0:1',
+                },
+              ],
+            },
+          ],
+        },
+      },
+    ]);
+    globalThis.api.evaluateHideFunctions = vi.fn((prefs) => ({
+      'field:0:0:1': prefs.about?.firstName !== 'Admin',
+    }));
+
+    await mountApp();
+    expect(globalThis.api.evaluateHideFunctions).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(screen.getByLabelText('First Name'), {
+      target: { value: 'Admin' },
+    });
+    expect(globalThis.api.evaluateHideFunctions).toHaveBeenCalledTimes(2);
+    expect(screen.getByLabelText('Extra Info')).toBeInTheDocument();
+
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+    expect(globalThis.api.setPreferences).toHaveBeenCalledTimes(1);
+
+    // Idle own-save echo arrives with no pending local edits
+    act(() => {
+      preferencesUpdatedHandler({
+        about: { firstName: 'Admin' },
+      });
+    });
+
+    expect(globalThis.api.evaluateHideFunctions).toHaveBeenCalledTimes(2);
+    expect(screen.getByLabelText('First Name')).toHaveValue('Admin');
+    expect(screen.getByLabelText('Extra Info')).toBeInTheDocument();
+  });
+
+  it('saves preferences normally for a section whose id is "abort"', async () => {
+    globalThis.api.getSections.mockReturnValue([
+      {
+        id: 'abort',
+        label: 'Abort',
+        icon: 'lock',
+        form: {
+          groups: [
+            {
+              label: 'Abort Settings',
+              fields: [{ label: 'Reason', key: 'reason', type: 'text' }],
+            },
+          ],
+        },
+      },
+    ]);
+    globalThis.api.getPreferences.mockReturnValue({
+      abort: { reason: 'Initial' },
+    });
+
+    await mountApp();
+
+    const reasonInput = screen.getByLabelText('Reason');
+    expect(reasonInput).toHaveValue('Initial');
+
+    fireEvent.change(reasonInput, { target: { value: 'Updated' } });
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+
+    expect(globalThis.api.setPreferences).toHaveBeenCalledTimes(1);
+    expect(globalThis.api.setPreferences).toHaveBeenCalledWith({
+      abort: { reason: 'Updated' },
+    });
+  });
+
+  it('evaluates hiddenMap against latest batched preferences when preferencesUpdated and selectSection run in the same batch', async () => {
+    globalThis.api.getSections.mockReturnValue([
+      {
+        id: 'about',
+        label: 'About',
+        icon: 'single-01',
+        form: {
+          groups: [
+            {
+              label: 'Identity',
+              fields: [{ label: 'First Name', key: 'firstName', type: 'text' }],
+            },
+          ],
+        },
+      },
+      {
+        id: 'secret',
+        label: 'Secret',
+        icon: 'lock',
+        _hideFunctionId: 'section:1',
+        form: {
+          groups: [
+            {
+              label: 'Secret Group',
+              fields: [{ label: 'Secret Key', key: 'secretKey', type: 'text' }],
+            },
+          ],
+        },
+      },
+    ]);
+    globalThis.api.evaluateHideFunctions = vi.fn((prefs) => ({
+      'section:1': prefs.about?.firstName !== 'Unlock',
+    }));
+
+    await mountApp();
+
+    expect(
+      screen.queryByRole('tab', { name: 'Secret' })
+    ).not.toBeInTheDocument();
+
+    act(() => {
+      preferencesUpdatedHandler({
+        about: { firstName: 'Unlock' },
+        secret: { secretKey: 'open-sesame' },
+      });
+      selectSectionHandler('secret');
+    });
+
+    expect(screen.getByRole('tab', { name: 'Secret' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
+    expect(screen.getByLabelText('Secret Key')).toHaveValue('open-sesame');
+    expect(globalThis.api.evaluateHideFunctions).toHaveBeenLastCalledWith({
+      about: { firstName: 'Unlock' },
+      secret: { secretKey: 'open-sesame' },
+    });
+  });
+
+  it('does not schedule a stale debounced save when onFieldChange and external onPreferencesUpdated are batched together', async () => {
+    document.body.innerHTML = '';
+    const { App } = await import('../../src/app/index.jsx');
+    const appRef = React.createRef();
+    const { unmount } = render(<App ref={appRef} />);
+
+    try {
+      expect(screen.getByLabelText('First Name')).toHaveValue('Ada');
+
+      act(() => {
+        appRef.current.onFieldChange('firstName', 'Stale Local Edit');
+        preferencesUpdatedHandler({
+          about: { firstName: 'External Winner' },
+          notes: {},
+        });
+      });
+
+      expect(screen.getByLabelText('First Name')).toHaveValue(
+        'External Winner'
+      );
+
+      act(() => {
+        vi.advanceTimersByTime(200);
+      });
+      expect(globalThis.api.setPreferences).not.toHaveBeenCalled();
+    } finally {
+      unmount();
+    }
+  });
+
+  it('reconciles preferences and hiddenMap on mount if preferences changed before subscribing, and applies buffered selectSection against reconciled state', async () => {
+    globalThis.api.getSections.mockReturnValue([
+      {
+        id: 'about',
+        label: 'About',
+        icon: 'single-01',
+        form: {
+          groups: [
+            {
+              label: 'Identity',
+              fields: [{ label: 'First Name', key: 'firstName', type: 'text' }],
+            },
+          ],
+        },
+      },
+      {
+        id: 'secret',
+        label: 'Secret',
+        icon: 'lock',
+        _hideFunctionId: 'section:1',
+        form: {
+          groups: [
+            {
+              label: 'Secret Group',
+              fields: [{ label: 'Secret Key', key: 'secretKey', type: 'text' }],
+            },
+          ],
+        },
+      },
+    ]);
+    globalThis.api.getPreferences
+      .mockReturnValueOnce({
+        about: { firstName: 'Ada' },
+      })
+      .mockReturnValue({
+        about: { firstName: 'Unlocked' },
+        secret: { secretKey: 'from-race' },
+      });
+    globalThis.api.evaluateHideFunctions = vi.fn((prefs) => ({
+      'section:1': prefs.about?.firstName !== 'Unlocked',
+    }));
+    globalThis.api.onSelectSection.mockImplementation((handler) => {
+      selectSectionHandler = handler;
+      handler('secret');
+      return unsubscribeSelectSectionSpy;
+    });
+
+    await mountApp();
+
+    expect(globalThis.api.getPreferences).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole('tab', { name: 'Secret' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
+    expect(screen.getByLabelText('Secret Key')).toHaveValue('from-race');
+
+    fireEvent.click(screen.getByRole('tab', { name: 'About' }));
+    expect(screen.getByLabelText('First Name')).toHaveValue('Unlocked');
+  });
+
+  it('normalizes malformed getPreferences() and onPreferencesUpdated() payloads without throwing', async () => {
+    globalThis.api.getPreferences.mockReturnValue({ about: 'corrupt' });
+
+    await mountApp();
+
+    expect(screen.getByLabelText('First Name')).toHaveValue('');
+
+    act(() => {
+      preferencesUpdatedHandler({ about: { firstName: 'Ada' } });
+    });
+    expect(screen.getByLabelText('First Name')).toHaveValue('Ada');
+
+    for (const payload of [
+      null,
+      undefined,
+      { about: null },
+      { about: 'corrupt' },
+    ]) {
+      expect(() => {
+        act(() => {
+          preferencesUpdatedHandler(payload);
+        });
+      }).not.toThrow();
+      expect(screen.getByLabelText('First Name')).toHaveValue('');
+    }
+
+    fireEvent.change(screen.getByLabelText('First Name'), {
+      target: { value: 'Recovered' },
+    });
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+    expect(globalThis.api.setPreferences).toHaveBeenCalledWith({
+      about: { firstName: 'Recovered' },
+      notes: {},
+    });
+
+    act(() => {
+      appModule.root.unmount();
+    });
+    appModule = null;
+
+    vi.resetModules();
+    globalThis.api.getPreferences.mockReturnValue(null);
+    await mountApp();
+
+    expect(screen.getByLabelText('First Name')).toHaveValue('');
+  });
+
+  it('ignores preferencesUpdated and selectSection callbacks invoked after unmount', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    try {
+      globalThis.api.getSections.mockReturnValue([
+        {
+          id: 'about',
+          label: 'About',
+          icon: 'single-01',
+          form: {
+            groups: [
+              {
+                label: 'Identity',
+                fields: [
+                  { label: 'First Name', key: 'firstName', type: 'text' },
+                ],
+              },
+            ],
+          },
+        },
+        {
+          id: 'secret',
+          label: 'Secret',
+          icon: 'lock',
+          _hideFunctionId: 'section:1',
+          form: { groups: [] },
+        },
+      ]);
+      globalThis.api.evaluateHideFunctions = vi.fn(() => ({
+        'section:1': false,
+      }));
+
+      await mountApp();
+
+      const capturedPreferencesUpdated = preferencesUpdatedHandler;
+      const capturedSelectSection = selectSectionHandler;
+      const evalCallsBeforeUnmount =
+        globalThis.api.evaluateHideFunctions.mock.calls.length;
+
+      act(() => {
+        appModule.root.unmount();
+      });
+      appModule = null;
+
+      act(() => {
+        capturedPreferencesUpdated({
+          about: { firstName: 'After Unmount' },
+        });
+        capturedSelectSection('secret');
+      });
+
+      expect(globalThis.api.evaluateHideFunctions).toHaveBeenCalledTimes(
+        evalCallsBeforeUnmount
+      );
       expect(errorSpy).not.toHaveBeenCalled();
     } finally {
       errorSpy.mockRestore();
