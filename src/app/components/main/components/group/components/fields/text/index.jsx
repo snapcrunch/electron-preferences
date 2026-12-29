@@ -24,7 +24,7 @@ class TextField extends React.Component {
   }
 
   get value() {
-    return this.props.value || '';
+    return this.props.value ?? '';
   }
 
   get label() {
@@ -46,7 +46,7 @@ class TextField extends React.Component {
 
 TextField.propTypes = {
   field: PropTypes.object,
-  value: PropTypes.string,
+  value: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
   onChange: PropTypes.func,
 };
 

@@ -23,7 +23,21 @@ class ListField extends React.Component {
     this.saveItem = this.saveItem.bind(this);
   }
 
+  componentDidUpdate() {
+    const { length } = this.value;
+    const clampedIndex =
+      length > 0
+        ? Math.min(Math.max(this.state.selectedIndex, 0), length - 1)
+        : 0;
+    if (clampedIndex !== this.state.selectedIndex) {
+      this.setState({ selectedIndex: clampedIndex });
+    }
+  }
+
   render() {
+    const selectedIndex = this.getSelectedIndex();
+    const selectedValue = selectedIndex >= 0 ? String(selectedIndex) : '';
+
     return (
       <div className={`field field-list key-${this.field.key}`}>
         <div className="field-label" aria-label={this.label}>
@@ -35,23 +49,14 @@ class ListField extends React.Component {
               style={this.style}
               className="ep-list"
               size={this.size}
-              onChange={this.selectItem.bind(this)}
+              value={selectedValue}
+              onChange={this.selectItem}
             >
-              {this.value.map((item, index) => {
-                if (index === this.state.selectedIndex) {
-                  return (
-                    <option selected value={item} key={index} aria-label={item}>
-                      {item}
-                    </option>
-                  );
-                }
-
-                return (
-                  <option value={item} key={index} aria-label={item}>
-                    {item}
-                  </option>
-                );
-              })}
+              {this.value.map((item, index) => (
+                <option value={String(index)} key={index} aria-label={item}>
+                  {item}
+                </option>
+              ))}
             </select>
           </div>
           <div className="ep-list-button-container">
@@ -114,7 +119,7 @@ class ListField extends React.Component {
               <div className="ep-list-modal-button-container">
                 <button
                   className="ep-list-modal-button"
-                  onClick={this.cancelAdd.bind(this)}
+                  onClick={this.cancelAdd}
                   aria-label="Cancel"
                 >
                   Cancel
@@ -122,7 +127,7 @@ class ListField extends React.Component {
                 {(this.addItemValidator.test(this.state.itemToAdd) && (
                   <button
                     className="ep-list-modal-button"
-                    onClick={this.saveItem.bind(this)}
+                    onClick={this.saveItem}
                     aria-label="Save"
                   >
                     Save
@@ -130,7 +135,7 @@ class ListField extends React.Component {
                 )) || (
                   <button
                     className="ep-list-modal-button"
-                    disabled="disabled"
+                    disabled
                     aria-label="Save"
                   >
                     Save
@@ -146,7 +151,13 @@ class ListField extends React.Component {
   }
 
   selectItem(e) {
-    this.setState({ selectedIndex: e.target.selectedIndex });
+    const nextIndex =
+      e.target.selectedIndex >= 0
+        ? e.target.selectedIndex
+        : Number.parseInt(e.target.value, 10);
+    if (Number.isInteger(nextIndex) && nextIndex >= 0) {
+      this.setState({ selectedIndex: nextIndex });
+    }
   }
 
   itemToAddChanged(e) {
@@ -173,16 +184,32 @@ class ListField extends React.Component {
     this.setState({ showInputModal: false, itemToAdd: '' });
   }
 
+  getSelectedIndex() {
+    const { length } = this.value;
+    if (length === 0) {
+      return -1;
+    }
+
+    return Math.min(Math.max(this.state.selectedIndex, 0), length - 1);
+  }
+
   removeClick() {
-    if (this.state.selectedIndex >= 0) {
-      this.props.onChange(
-        this.value.filter((item, index) => index !== this.state.selectedIndex)
+    const selectedIndex = this.getSelectedIndex();
+    if (selectedIndex >= 0) {
+      const nextValue = this.value.filter(
+        (item, index) => index !== selectedIndex
       );
+      const nextSelectedIndex =
+        nextValue.length > 0
+          ? Math.min(selectedIndex, nextValue.length - 1)
+          : 0;
+      this.setState({ selectedIndex: nextSelectedIndex });
+      this.props.onChange(nextValue);
     }
   }
 
   upClick() {
-    const { selectedIndex } = this.state;
+    const selectedIndex = this.getSelectedIndex();
     if (selectedIndex >= 1) {
       const newIndex = selectedIndex - 1;
       this.props.onChange([
@@ -191,13 +218,13 @@ class ListField extends React.Component {
         this.value[newIndex],
         ...this.value.slice(selectedIndex + 1),
       ]);
-      this.setState({ selectedIndex: this.state.selectedIndex - 1 });
+      this.setState({ selectedIndex: newIndex });
     }
   }
 
   downClick() {
-    const { selectedIndex } = this.state;
-    if (selectedIndex <= this.value.length - 2) {
+    const selectedIndex = this.getSelectedIndex();
+    if (selectedIndex >= 0 && selectedIndex <= this.value.length - 2) {
       const newIndex = selectedIndex + 1;
       this.props.onChange([
         ...this.value.slice(0, selectedIndex),
@@ -205,7 +232,7 @@ class ListField extends React.Component {
         this.value[selectedIndex],
         ...this.value.slice(newIndex + 1),
       ]);
-      this.setState({ selectedIndex: this.state.selectedIndex + 1 });
+      this.setState({ selectedIndex: newIndex });
     }
   }
 
@@ -274,7 +301,7 @@ class ListField extends React.Component {
   }
 
   get modalCloseTimeoutMS() {
-    return this.field.modalCloseTimeoutMS || 100;
+    return this.field.modalCloseTimeoutMS ?? 100;
   }
 
   get addItemLabel() {
@@ -299,7 +326,7 @@ class ListField extends React.Component {
 
 ListField.propTypes = {
   field: PropTypes.object,
-  value: PropTypes.string,
+  value: PropTypes.array,
   onChange: PropTypes.func,
 };
 

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
+import ReactDOM from 'react-dom';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { screen, fireEvent } from '@testing-library/react';
+import { screen, fireEvent, act } from '@testing-library/react';
 
 describe('Renderer App (src/app/index.jsx)', () => {
   let selectSectionHandler;
@@ -68,9 +69,22 @@ describe('Renderer App (src/app/index.jsx)', () => {
   });
 
   afterEach(() => {
+    const appEl = document.querySelector('#window');
+    if (appEl) {
+      act(() => {
+        // eslint-disable-next-line react/no-deprecated -- Tracked in #217
+        ReactDOM.unmountComponentAtNode(appEl);
+      });
+    }
+    if (vi.isFakeTimers()) {
+      act(() => {
+        vi.runOnlyPendingTimers();
+      });
+    }
+    document.body.className = '';
+    document.body.innerHTML = '';
     vi.useRealTimers();
     delete globalThis.api;
-    document.body.innerHTML = '';
   });
 
   it('mounts into #window, filters disabled sections, switches sections, and debounces preference saves', async () => {
@@ -309,5 +323,67 @@ describe('Renderer App (src/app/index.jsx)', () => {
     });
 
     expect(globalThis.api.evaluateHideFunctions).not.toHaveBeenCalled();
+  });
+
+  it('registers #window as ReactModal app element and opens list/secret modals without warnings (GH #221)', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    try {
+      globalThis.api.getSections.mockReturnValue([
+        {
+          id: 'modals',
+          label: 'Modals',
+          icon: 'lock',
+          form: {
+            groups: [
+              {
+                label: 'Modal Fields',
+                fields: [
+                  { label: 'Foods', key: 'foods', type: 'list' },
+                  { label: 'Token', key: 'token', type: 'secret' },
+                ],
+              },
+            ],
+          },
+        },
+      ]);
+      globalThis.api.getPreferences.mockReturnValue({
+        modals: { foods: ['Pizza'], token: '' },
+      });
+
+      await import('../../src/app/index.jsx');
+
+      const unexpectedMountErrors = errorSpy.mock.calls.filter(
+        (args) => !String(args[0] ?? '').includes('ReactDOM.render')
+      );
+      expect(unexpectedMountErrors).toEqual([]);
+      errorSpy.mockClear();
+
+      const appWindow = document.querySelector('#window');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+      expect(appWindow).toHaveAttribute('aria-hidden', 'true');
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      act(() => {
+        vi.advanceTimersByTime(100);
+      });
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(appWindow).not.toHaveAttribute('aria-hidden');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Change' }));
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+      expect(appWindow).toHaveAttribute('aria-hidden', 'true');
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      act(() => {
+        vi.advanceTimersByTime(100);
+      });
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(appWindow).not.toHaveAttribute('aria-hidden');
+
+      expect(errorSpy).not.toHaveBeenCalled();
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 });

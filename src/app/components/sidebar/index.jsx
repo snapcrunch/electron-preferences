@@ -2,14 +2,32 @@
 
 import React from 'react';
 import PropTypes from 'prop-types';
-import HideableComponent from '../generic/hideable';
+import { isFieldHidden } from '../generic/hideable';
 
 class Sidebar extends React.Component {
-  render() {
-    const { preferences } = this;
+  constructor(props) {
+    super(props);
+    this.tabRefs = new Map();
+    this.onTablistKeyDown = this.onTablistKeyDown.bind(this);
+  }
 
-    const sections = this.sections.map((section) => {
-      const isActive = this.activeSection === section.id;
+  render() {
+    const { preferences, activeSection } = this;
+    const { hiddenMap } = this.props;
+    const allSections = this.sections || [];
+    const visibleSections = allSections.filter(
+      (section) => !isFieldHidden(section, preferences, hiddenMap)
+    );
+    const hasActiveSection = visibleSections.some(
+      (section) => section.id === activeSection
+    );
+    const tabStopSectionId = hasActiveSection
+      ? activeSection
+      : visibleSections[0]?.id;
+
+    const sections = visibleSections.map((section) => {
+      const isActive = activeSection === section.id;
+      const isTabStop = tabStopSectionId === section.id;
       let className = 'sidebar-section';
       if (isActive) {
         className += ' active';
@@ -21,27 +39,27 @@ class Sidebar extends React.Component {
       };
 
       return (
-        // eslint-disable-next-line react/jsx-key -- Tracked in #221
-        <HideableComponent
-          allPreferences={preferences}
-          field={section}
-          hiddenMap={this.props.hiddenMap}
+        <li
+          key={section.id}
+          ref={(el) => {
+            if (el) {
+              this.tabRefs.set(section.id, el);
+            } else {
+              this.tabRefs.delete(section.id);
+            }
+          }}
+          className={className}
+          role="tab"
+          id={`tab-${section.id}`}
+          aria-selected={isActive}
+          aria-controls={`tabpanel-${section.id}`}
+          tabIndex={isTabStop ? 0 : -1}
+          aria-label={section.label}
+          onClick={this.selectSection.bind(this, section.id)}
         >
-          <li
-            key={section.id}
-            className={className}
-            role="tab"
-            id={`tab-${section.id}`}
-            aria-selected={isActive}
-            aria-controls={`tabpanel-${section.id}`}
-            tabIndex={isActive ? 0 : -1}
-            aria-label={section.label}
-            onClick={this.selectSection.bind(this, section.id)}
-          >
-            <div className="section-icon" style={style} />
-            <span className="section-label">{section.label}</span>
-          </li>
-        </HideableComponent>
+          <div className="section-icon" style={style} />
+          <span className="section-label">{section.label}</span>
+        </li>
       );
     });
 
@@ -74,44 +92,70 @@ class Sidebar extends React.Component {
   }
 
   selectSection(sectionId) {
-    this.setState({
-      activeSection: sectionId,
-    });
-
-    this.onSelectSection(sectionId);
+    if (typeof this.onSelectSection === 'function') {
+      this.onSelectSection(sectionId);
+    }
   }
 
   onTablistKeyDown(e) {
-    if (e.repeat) {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) {
       return;
     }
 
     let tabIncrement = 0;
-    if (e.keyCode === 40 || e.keyCode === 39) {
-      tabIncrement++;
-    } else if (e.keyCode === 37 || e.keyCode === 38) {
-      tabIncrement--;
+    if (
+      e.key === 'ArrowDown' ||
+      e.key === 'ArrowRight' ||
+      e.keyCode === 40 ||
+      e.keyCode === 39
+    ) {
+      tabIncrement = 1;
+    } else if (
+      e.key === 'ArrowLeft' ||
+      e.key === 'ArrowUp' ||
+      e.keyCode === 37 ||
+      e.keyCode === 38
+    ) {
+      tabIncrement = -1;
     }
 
     if (tabIncrement === 0) {
       return;
     }
 
-    const { activeSection, sections } = this;
-    const sectionIds = sections.map((section) => section.id);
-    if (sectionIds.length <= 0) {
+    e.preventDefault();
+
+    if (e.repeat) {
       return;
     }
 
-    const index = sectionIds.indexOf(activeSection);
-    if (index === -1 || (tabIncrement > 0 && index >= sectionIds.length - 1)) {
-      // Last tab is selected, or no tab found... Just return to the first tab.
-      this.selectSection(sectionIds[0]);
-    } else if (index === 0 && tabIncrement < 0) {
-      // Select last tab
-      this.selectSection(sectionIds[sectionIds.length - 1]);
+    const { activeSection, sections, preferences } = this;
+    const { hiddenMap } = this.props;
+    const visibleSectionIds = (sections || [])
+      .filter((section) => !isFieldHidden(section, preferences, hiddenMap))
+      .map((section) => section.id);
+
+    const count = visibleSectionIds.length;
+    if (count === 0) {
+      return;
+    }
+
+    const index = visibleSectionIds.indexOf(activeSection);
+    let nextIndex;
+    if (index === -1) {
+      nextIndex = tabIncrement > 0 ? 0 : count - 1;
     } else {
-      this.selectSection(sectionIds[index + tabIncrement]);
+      nextIndex = (index + tabIncrement + count) % count;
+    }
+
+    const nextSectionId = visibleSectionIds[nextIndex];
+    if (nextSectionId !== activeSection) {
+      this.selectSection(nextSectionId);
+    }
+
+    const tabElement = this.tabRefs.get(nextSectionId);
+    if (tabElement && typeof tabElement.focus === 'function') {
+      tabElement.focus();
     }
   }
 }
@@ -120,8 +164,6 @@ Sidebar.propTypes = {
   sections: PropTypes.array,
   activeSection: PropTypes.string,
   onSelectSection: PropTypes.func,
-  selectSection: PropTypes.func,
-  onTablistKeyDown: PropTypes.func,
   preferences: PropTypes.object,
   hiddenMap: PropTypes.object,
 };

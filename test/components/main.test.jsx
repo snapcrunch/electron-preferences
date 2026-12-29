@@ -42,18 +42,25 @@ describe('Main', () => {
   });
 
   it('renders visible groups for the active section and respects group hideFunction', () => {
-    render(
-      <Main
-        sections={sections}
-        activeSection="about"
-        preferences={{ about: { name: 'Ada' }, other: {}, hideExtra: true }}
-        onFieldChange={vi.fn()}
-      />
-    );
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 
-    expect(screen.getByText('Visible Group')).toBeInTheDocument();
-    expect(screen.getByDisplayValue('Ada')).toBeInTheDocument();
-    expect(screen.queryByText('Hidden Group')).not.toBeInTheDocument();
+    try {
+      render(
+        <Main
+          sections={sections}
+          activeSection="about"
+          preferences={{ about: { name: 'Ada' }, other: {}, hideExtra: true }}
+          onFieldChange={vi.fn()}
+        />
+      );
+
+      expect(screen.getByText('Visible Group')).toBeInTheDocument();
+      expect(screen.getByDisplayValue('Ada')).toBeInTheDocument();
+      expect(screen.queryByText('Hidden Group')).not.toBeInTheDocument();
+      expect(errorSpy).not.toHaveBeenCalled();
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 
   it('switches displayed groups and scrolls to top when activeSection changes', () => {

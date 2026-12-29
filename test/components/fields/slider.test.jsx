@@ -49,7 +49,7 @@ describe('SliderField', () => {
     expect(screen.getByLabelText('Level')).toHaveValue('10');
   });
 
-  it.fails('preserves value 0 when min is non-zero (GH #228)', () => {
+  it('preserves value 0 when min is non-zero (GH #228)', () => {
     render(
       <SliderField
         field={{
@@ -65,31 +65,55 @@ describe('SliderField', () => {
     );
 
     expect(screen.getByLabelText('Offset')).toHaveValue('0');
+    expect(screen.getByText('0')).toBeInTheDocument();
   });
 
-  it.fails(
-    'preserves fractional values when step is a decimal (GH #228)',
-    () => {
-      const onChange = vi.fn();
-      render(
-        <SliderField
-          field={{
-            label: 'Opacity',
-            key: 'opacity',
-            type: 'slider',
-            min: 0,
-            max: 1,
-            step: 0.5,
-          }}
-          value={0}
-          onChange={onChange}
-        />
-      );
+  it('preserves fractional values when step is a decimal (GH #228)', () => {
+    const onChange = vi.fn();
+    render(
+      <SliderField
+        field={{
+          label: 'Opacity',
+          key: 'opacity',
+          type: 'slider',
+          min: 0,
+          max: 1,
+          step: 0.5,
+        }}
+        value={0}
+        onChange={onChange}
+      />
+    );
 
-      fireEvent.change(screen.getByLabelText('Opacity'), {
-        target: { value: '0.5' },
-      });
-      expect(onChange).toHaveBeenCalledWith(0.5);
-    }
-  );
+    fireEvent.change(screen.getByLabelText('Opacity'), {
+      target: { value: '0.5' },
+    });
+    expect(onChange).toHaveBeenCalledWith(0.5);
+  });
+
+  it('preserves max 0 and handles negative fractional values', () => {
+    const onChange = vi.fn();
+    render(
+      <SliderField
+        field={{
+          label: 'Gain',
+          key: 'gain',
+          type: 'slider',
+          min: -10,
+          max: 0,
+          step: 0.25,
+        }}
+        value={-2.5}
+        onChange={onChange}
+      />
+    );
+
+    const slider = screen.getByLabelText('Gain');
+    expect(slider).toHaveAttribute('min', '-10');
+    expect(slider).toHaveAttribute('max', '0');
+    expect(slider).toHaveValue('-2.5');
+
+    fireEvent.change(slider, { target: { value: '-0.25' } });
+    expect(onChange).toHaveBeenCalledWith(-0.25);
+  });
 });

@@ -41,7 +41,7 @@ class RadioField extends React.Component {
   }
 
   get value() {
-    return this.props.value || false;
+    return this.props.value ?? false;
   }
 
   get label() {
@@ -66,7 +66,11 @@ class RadioField extends React.Component {
 
 RadioField.propTypes = {
   field: PropTypes.object,
-  value: PropTypes.string,
+  value: PropTypes.oneOfType([
+    PropTypes.string,
+    PropTypes.number,
+    PropTypes.bool,
+  ]),
   onChange: PropTypes.func,
 };
 

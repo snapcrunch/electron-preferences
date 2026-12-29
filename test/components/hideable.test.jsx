@@ -10,6 +10,8 @@ describe('HideableComponent', () => {
   });
 
   it('renders children when no hideFunction is defined', () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
     render(
       <HideableComponent field={{ key: 'name' }} allPreferences={{}}>
         <div>Visible Content</div>
@@ -17,6 +19,7 @@ describe('HideableComponent', () => {
     );
 
     expect(screen.getByText('Visible Content')).toBeInTheDocument();
+    expect(errorSpy).not.toHaveBeenCalled();
   });
 
   it('hides children when hideFunction returns truthy and shows when falsy', () => {

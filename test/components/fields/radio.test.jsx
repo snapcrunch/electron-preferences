@@ -31,9 +31,10 @@ describe('RadioField', () => {
     expect(onChange).toHaveBeenCalledWith('dark');
   });
 
-  it('supports boolean option values', () => {
+  it('supports boolean and numeric option values without PropTypes warnings', () => {
     const onChange = vi.fn();
-    const field = {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const boolField = {
       label: 'Enable',
       key: 'enable',
       type: 'radio',
@@ -43,10 +44,35 @@ describe('RadioField', () => {
       ],
     };
 
-    render(<RadioField field={field} value={false} onChange={onChange} />);
+    try {
+      const { rerender } = render(
+        <RadioField field={boolField} value={false} onChange={onChange} />
+      );
 
-    expect(screen.getByRole('radio', { name: 'No' })).toBeChecked();
-    fireEvent.click(screen.getByRole('radio', { name: 'Yes' }));
-    expect(onChange).toHaveBeenCalledWith(true);
+      expect(screen.getByRole('radio', { name: 'No' })).toBeChecked();
+      fireEvent.click(screen.getByRole('radio', { name: 'Yes' }));
+      expect(onChange).toHaveBeenCalledWith(true);
+
+      const numericField = {
+        label: 'Level',
+        key: 'level',
+        type: 'radio',
+        options: [
+          { label: 'Zero', value: 0 },
+          { label: 'One', value: 1 },
+        ],
+      };
+
+      rerender(
+        <RadioField field={numericField} value={0} onChange={onChange} />
+      );
+      expect(screen.getByRole('radio', { name: 'Zero' })).toBeChecked();
+      fireEvent.click(screen.getByRole('radio', { name: 'One' }));
+      expect(onChange).toHaveBeenLastCalledWith(1);
+
+      expect(errorSpy).not.toHaveBeenCalled();
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 });

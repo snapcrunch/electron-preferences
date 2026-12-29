@@ -44,11 +44,11 @@ describe('ButtonField', () => {
     ).toBeInTheDocument();
   });
 
-  it.fails('hides label when hideLabel is boolean true (GH #219)', () => {
-    render(
+  it('hides label when hideLabel is boolean true or legacy "true" and shows it otherwise (GH #219)', () => {
+    const { rerender } = render(
       <ButtonField
         field={{
-          label: 'Hidden Label',
+          label: 'Action Label',
           key: 'act',
           type: 'button',
           hideLabel: true,
@@ -56,6 +56,53 @@ describe('ButtonField', () => {
       />
     );
 
-    expect(screen.queryByText('Hidden Label')).not.toBeInTheDocument();
+    expect(screen.queryByText('Action Label')).not.toBeInTheDocument();
+
+    rerender(
+      <ButtonField
+        field={{
+          label: 'Action Label',
+          key: 'act',
+          type: 'button',
+          hideLabel: 'true',
+        }}
+      />
+    );
+    expect(screen.queryByText('Action Label')).not.toBeInTheDocument();
+
+    rerender(
+      <ButtonField
+        field={{
+          label: 'Action Label',
+          key: 'act',
+          type: 'button',
+          hideLabel: false,
+        }}
+      />
+    );
+    expect(screen.getByText('Action Label')).toBeInTheDocument();
+
+    rerender(
+      <ButtonField
+        field={{
+          label: 'Action Label',
+          key: 'act',
+          type: 'button',
+          hideLabel: 'false',
+        }}
+      />
+    );
+    expect(screen.getByText('Action Label')).toBeInTheDocument();
+
+    rerender(
+      <ButtonField
+        field={{
+          label: 'Action Label',
+          key: 'act',
+          type: 'button',
+        }}
+      />
+    );
+    expect(screen.getByText('Action Label')).toBeInTheDocument();
   });
 });

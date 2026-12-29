@@ -7,18 +7,12 @@ class ButtonField extends React.Component {
       api.sendButtonClick(this.key);
     };
 
-    const fieldLabel =
-      this.hideLabel === 'true' ? (
-        ''
-      ) : (
-        <div className="field-label">{this.label}</div>
-      );
-
+    const hideLabel = this.hideLabel === true || this.hideLabel === 'true';
     const btLabel = this.buttonLabel ? this.buttonLabel : 'Click Here';
 
     return (
       <div className={`field field-button key-${this.key}`}>
-        {fieldLabel}
+        {!hideLabel && <div className="field-label">{this.label}</div>}
         <button className="bt" onClick={choose}>
           {btLabel}
         </button>

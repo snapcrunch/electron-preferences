@@ -49,6 +49,7 @@ describe('CheckboxField', () => {
 
   it('coerces boolean true default value for a single checkbox option', () => {
     const onChange = vi.fn();
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const singleField = {
       label: 'Tired',
       key: 'tired',
@@ -56,14 +57,27 @@ describe('CheckboxField', () => {
       options: [{ label: 'Yes', value: 'yes' }],
     };
 
-    render(
-      <CheckboxField field={singleField} value={true} onChange={onChange} />
-    );
+    try {
+      const { rerender } = render(
+        <CheckboxField field={singleField} value={true} onChange={onChange} />
+      );
 
-    const checkbox = screen.getByRole('checkbox', { name: 'Yes' });
-    expect(checkbox).toBeChecked();
+      const checkbox = screen.getByRole('checkbox', { name: 'Yes' });
+      expect(checkbox).toBeChecked();
 
-    fireEvent.click(checkbox);
-    expect(onChange).toHaveBeenCalledWith([]);
+      fireEvent.click(checkbox);
+      expect(onChange).toHaveBeenCalledWith([]);
+
+      rerender(
+        <CheckboxField field={singleField} value={false} onChange={onChange} />
+      );
+      expect(checkbox).not.toBeChecked();
+
+      fireEvent.click(checkbox);
+      expect(onChange).toHaveBeenLastCalledWith(['yes']);
+      expect(errorSpy).not.toHaveBeenCalled();
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 });

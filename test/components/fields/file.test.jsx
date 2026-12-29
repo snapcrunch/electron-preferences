@@ -44,6 +44,7 @@ describe('FileField', () => {
   it('renders multiple selected files and emits array when multiSelections is enabled', () => {
     globalThis.api.showOpenDialog.mockReturnValue(['/tmp/1.png', '/tmp/2.png']);
     const onChange = vi.fn();
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const field = {
       label: 'Images',
       key: 'images',
@@ -51,17 +52,24 @@ describe('FileField', () => {
       multiSelections: true,
     };
 
-    render(
-      <FileField field={field} value={['/tmp/old.png']} onChange={onChange} />
-    );
+    try {
+      render(
+        <FileField field={field} value={['/tmp/old.png']} onChange={onChange} />
+      );
 
-    expect(screen.getByText('/tmp/old.png')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Choose other Files' }));
+      expect(screen.getByText('/tmp/old.png')).toBeInTheDocument();
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Choose other Files' })
+      );
 
-    expect(globalThis.api.showOpenDialog).toHaveBeenCalledWith({
-      properties: ['openFile', 'multiSelections'],
-      filters: undefined,
-    });
-    expect(onChange).toHaveBeenCalledWith(['/tmp/1.png', '/tmp/2.png']);
+      expect(globalThis.api.showOpenDialog).toHaveBeenCalledWith({
+        properties: ['openFile', 'multiSelections'],
+        filters: undefined,
+      });
+      expect(onChange).toHaveBeenCalledWith(['/tmp/1.png', '/tmp/2.png']);
+      expect(errorSpy).not.toHaveBeenCalled();
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 });

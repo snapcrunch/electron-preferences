@@ -41,6 +41,7 @@ describe('DirectoryField', () => {
 
   it('supports multiSelections and ignores canceled dialogs', () => {
     const onChange = vi.fn();
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const field = {
       label: 'Folders',
       key: 'folders',
@@ -50,32 +51,41 @@ describe('DirectoryField', () => {
       treatPackageAsDirectory: true,
     };
 
-    render(
-      <DirectoryField field={field} value={['/a', '/b']} onChange={onChange} />
-    );
+    try {
+      render(
+        <DirectoryField
+          field={field}
+          value={['/a', '/b']}
+          onChange={onChange}
+        />
+      );
 
-    expect(screen.getByText('/a')).toBeInTheDocument();
-    expect(screen.getByText('/b')).toBeInTheDocument();
+      expect(screen.getByText('/a')).toBeInTheDocument();
+      expect(screen.getByText('/b')).toBeInTheDocument();
 
-    globalThis.api.showOpenDialog.mockReturnValueOnce(undefined);
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Choose other Folders' })
-    );
-    expect(onChange).not.toHaveBeenCalled();
+      globalThis.api.showOpenDialog.mockReturnValueOnce(undefined);
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Choose other Folders' })
+      );
+      expect(onChange).not.toHaveBeenCalled();
 
-    globalThis.api.showOpenDialog.mockReturnValueOnce(['/c', '/d']);
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Choose other Folders' })
-    );
-    expect(globalThis.api.showOpenDialog).toHaveBeenLastCalledWith({
-      properties: [
-        'openDirectory',
-        'createDirectory',
-        'multiSelections',
-        'noResolveAliases',
-        'treatPackageAsDirectory',
-      ],
-    });
-    expect(onChange).toHaveBeenCalledWith(['/c', '/d']);
+      globalThis.api.showOpenDialog.mockReturnValueOnce(['/c', '/d']);
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Choose other Folders' })
+      );
+      expect(globalThis.api.showOpenDialog).toHaveBeenLastCalledWith({
+        properties: [
+          'openDirectory',
+          'createDirectory',
+          'multiSelections',
+          'noResolveAliases',
+          'treatPackageAsDirectory',
+        ],
+      });
+      expect(onChange).toHaveBeenCalledWith(['/c', '/d']);
+      expect(errorSpy).not.toHaveBeenCalled();
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 });
