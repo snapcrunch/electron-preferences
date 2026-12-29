@@ -151,6 +151,77 @@ describe('ColorField', () => {
     expect(container.querySelector('.color-popover')).toBeNull();
   });
 
+  it('positions the popover inside the viewport and flips it near the edges', () => {
+    const rect = (left, top, width, height) => ({
+      left,
+      top,
+      width,
+      height,
+      right: left + width,
+      bottom: top + height,
+      x: left,
+      y: top,
+      toJSON() {},
+    });
+    const originalWidth = window.innerWidth;
+    const originalHeight = window.innerHeight;
+
+    try {
+      Object.defineProperty(window, 'innerWidth', {
+        configurable: true,
+        value: 800,
+      });
+      Object.defineProperty(window, 'innerHeight', {
+        configurable: true,
+        value: 600,
+      });
+
+      const { container } = render(
+        <ColorField
+          field={{ label: 'Accent', key: 'accent', type: 'color' }}
+          value="#ff0000"
+          onChange={vi.fn()}
+        />
+      );
+
+      let swatchRect = rect(100, 100, 46, 24);
+      const rectSpy = vi
+        .spyOn(Element.prototype, 'getBoundingClientRect')
+        .mockImplementation(function getRect() {
+          if (this.classList.contains('color-popover')) {
+            return rect(0, 0, 245, 260);
+          }
+          if (this.classList.contains('color-swatch')) {
+            return swatchRect;
+          }
+          return rect(0, 0, 0, 0);
+        });
+
+      try {
+        fireEvent.click(container.querySelector('.color-swatch'));
+        let popover = container.querySelector('.color-popover');
+        expect(popover).toHaveStyle({ left: '150px', top: '100px' });
+
+        // Near the bottom-right corner: flip to the left and above the swatch.
+        swatchRect = rect(560, 500, 46, 24);
+        fireEvent(window, new Event('resize'));
+        popover = container.querySelector('.color-popover');
+        expect(popover).toHaveStyle({ left: '311px', top: '264px' });
+      } finally {
+        rectSpy.mockRestore();
+      }
+    } finally {
+      Object.defineProperty(window, 'innerWidth', {
+        configurable: true,
+        value: originalWidth,
+      });
+      Object.defineProperty(window, 'innerHeight', {
+        configurable: true,
+        value: originalHeight,
+      });
+    }
+  });
+
   it('handles hex format without alpha and emits lowercase hex strings', () => {
     const onChange = vi.fn();
     const { container } = render(

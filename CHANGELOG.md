@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Keep the color picker popover inside the visible area (#59)
+
 - Fix README example's datastore in case of linux (#208)
 
 ### Added
