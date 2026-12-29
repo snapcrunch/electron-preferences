@@ -1256,4 +1256,193 @@ describe('Renderer App (src/app/index.jsx)', () => {
       errorSpy.mockRestore();
     }
   });
+
+  it('does not poison in-flight save echo matching when api.setPreferences throws synchronously', async () => {
+    globalThis.api.setPreferences.mockImplementationOnce(() => {
+      throw new Error('IPC failed');
+    });
+
+    await mountApp();
+
+    const nameInput = screen.getByLabelText('First Name');
+
+    // Save 1 fails synchronously in api.setPreferences
+    fireEvent.change(nameInput, { target: { value: 'Failed Save' } });
+    expect(() => {
+      act(() => {
+        vi.advanceTimersByTime(100);
+      });
+    }).toThrow('IPC failed');
+
+    // Save 2 succeeds
+    fireEvent.change(nameInput, { target: { value: 'Save 2' } });
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+    expect(globalThis.api.setPreferences).toHaveBeenCalledTimes(2);
+    expect(globalThis.api.setPreferences).toHaveBeenLastCalledWith({
+      about: { firstName: 'Save 2' },
+      notes: {},
+    });
+
+    // Pending local edit 3 before echo of Save 2 arrives
+    fireEvent.change(nameInput, { target: { value: 'Edit 3' } });
+    expect(nameInput).toHaveValue('Edit 3');
+
+    // Echo of Save 2 matches FIFO head cleanly (not poisoned by Failed Save)
+    act(() => {
+      preferencesUpdatedHandler({
+        about: { firstName: 'Save 2' },
+        notes: {},
+      });
+    });
+
+    // Newer local edit and its pending save remain intact
+    expect(nameInput).toHaveValue('Edit 3');
+
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+    expect(globalThis.api.setPreferences).toHaveBeenCalledTimes(3);
+    expect(globalThis.api.setPreferences).toHaveBeenLastCalledWith({
+      about: { firstName: 'Edit 3' },
+      notes: {},
+    });
+  });
+
+  it('saves normally without queuing stale in-flight entries when api.onPreferencesUpdated is unavailable', async () => {
+    delete globalThis.api.onPreferencesUpdated;
+    document.body.innerHTML = '';
+
+    const { App } = await import('../../src/app/index.jsx');
+    const appRef = React.createRef();
+    const { unmount } = render(<App ref={appRef} />);
+
+    try {
+      const nameInput = screen.getByLabelText('First Name');
+
+      fireEvent.change(nameInput, { target: { value: 'Grace' } });
+      act(() => {
+        vi.advanceTimersByTime(100);
+      });
+
+      expect(globalThis.api.setPreferences).toHaveBeenCalledTimes(1);
+      expect(globalThis.api.setPreferences).toHaveBeenCalledWith({
+        about: { firstName: 'Grace' },
+        notes: {},
+      });
+      expect(appRef.current._inFlightSaves).toHaveLength(0);
+
+      fireEvent.change(nameInput, { target: { value: 'Grace Hopper' } });
+      act(() => {
+        vi.advanceTimersByTime(100);
+      });
+
+      expect(globalThis.api.setPreferences).toHaveBeenCalledTimes(2);
+      expect(globalThis.api.setPreferences).toHaveBeenLastCalledWith({
+        about: { firstName: 'Grace Hopper' },
+        notes: {},
+      });
+      expect(appRef.current._inFlightSaves).toHaveLength(0);
+    } finally {
+      unmount();
+    }
+  });
+
+  it('normalizes and updates a section with id "__proto__" without mutating prototypes', async () => {
+    globalThis.api.getSections.mockReturnValue([
+      {
+        id: '__proto__',
+        label: 'Proto',
+        icon: 'lock',
+        form: {
+          groups: [
+            {
+              label: 'Proto Group',
+              fields: [{ label: 'Proto Value', key: 'value', type: 'text' }],
+            },
+          ],
+        },
+      },
+    ]);
+    globalThis.api.getPreferences.mockReturnValue({});
+    document.body.innerHTML = '';
+
+    const { App } = await import('../../src/app/index.jsx');
+    const appRef = React.createRef();
+    const { unmount } = render(<App ref={appRef} />);
+
+    try {
+      const hasOwn = Object.prototype.hasOwnProperty;
+      const initialPrefs = appRef.current.state.preferences;
+      expect(Object.getPrototypeOf(initialPrefs)).toBe(Object.prototype);
+      expect(hasOwn.call(initialPrefs, '__proto__')).toBe(true);
+      expect(initialPrefs['__proto__']).toEqual({});
+
+      const protoInput = screen.getByLabelText('Proto Value');
+      expect(protoInput).toHaveValue('');
+
+      fireEvent.change(protoInput, { target: { value: 'safe' } });
+      act(() => {
+        vi.advanceTimersByTime(100);
+      });
+
+      expect(globalThis.api.setPreferences).toHaveBeenCalledTimes(1);
+      const savedPrefs = globalThis.api.setPreferences.mock.calls[0][0];
+      expect(Object.getPrototypeOf(savedPrefs)).toBe(Object.prototype);
+      expect(hasOwn.call(savedPrefs, '__proto__')).toBe(true);
+      expect(savedPrefs['__proto__']).toEqual({ value: 'safe' });
+      expect(Object.prototype.value).toBeUndefined();
+    } finally {
+      unmount();
+    }
+  });
+
+  it('writes to the originating section when a section switch and onFieldChange are batched together', async () => {
+    document.body.innerHTML = '';
+    const { App } = await import('../../src/app/index.jsx');
+    const appRef = React.createRef();
+    const { unmount } = render(<App ref={appRef} />);
+
+    try {
+      expect(screen.getByRole('tab', { name: 'About' })).toHaveAttribute(
+        'aria-selected',
+        'true'
+      );
+
+      act(() => {
+        appRef.current.onSelectSection('notes');
+        appRef.current.onFieldChange('firstName', 'Grace', 'about');
+      });
+
+      expect(screen.getByRole('tab', { name: 'Notes' })).toHaveAttribute(
+        'aria-selected',
+        'true'
+      );
+      expect(screen.getByLabelText('Note Title')).toHaveValue('');
+
+      act(() => {
+        vi.advanceTimersByTime(100);
+      });
+
+      expect(globalThis.api.setPreferences).toHaveBeenCalledTimes(1);
+      expect(globalThis.api.setPreferences).toHaveBeenCalledWith({
+        about: { firstName: 'Grace' },
+        notes: {},
+      });
+
+      act(() => {
+        appRef.current.onFieldChange('ignored', 'value', 'nonexistent');
+      });
+      act(() => {
+        vi.advanceTimersByTime(100);
+      });
+      expect(globalThis.api.setPreferences).toHaveBeenCalledTimes(1);
+
+      fireEvent.click(screen.getByRole('tab', { name: 'About' }));
+      expect(screen.getByLabelText('First Name')).toHaveValue('Grace');
+    } finally {
+      unmount();
+    }
+  });
 });

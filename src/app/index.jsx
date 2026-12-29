@@ -38,10 +38,18 @@ const normalizePreferences = (rawPreferences, enabledSections) => {
     : {};
 
   for (const section of enabledSections) {
-    const sectionPrefs = normalized[section.id];
-    normalized[section.id] = _.isPlainObject(sectionPrefs)
-      ? { ...sectionPrefs }
-      : {};
+    const sectionPrefs = Object.prototype.hasOwnProperty.call(
+      normalized,
+      section.id
+    )
+      ? normalized[section.id]
+      : undefined;
+    Object.defineProperty(normalized, section.id, {
+      value: _.isPlainObject(sectionPrefs) ? { ...sectionPrefs } : {},
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
   }
 
   return normalized;
@@ -141,6 +149,7 @@ class App extends React.Component {
 
     this._unsubscribeSelectSection = null;
     this._unsubscribePreferencesUpdated = null;
+    this._isSubscribedToPreferencesUpdated = false;
     this._inFlightSaves = [];
     this._externalUpdateGeneration = 0;
     this._isUnmounted = false;
@@ -150,8 +159,23 @@ class App extends React.Component {
         return;
       }
 
-      this._inFlightSaves.push(_.cloneDeep(preferences));
-      api.setPreferences(preferences);
+      let snapshot = null;
+      if (this._isSubscribedToPreferencesUpdated) {
+        snapshot = _.cloneDeep(preferences);
+        this._inFlightSaves.push(snapshot);
+      }
+
+      try {
+        api.setPreferences(preferences);
+      } catch (error) {
+        if (snapshot !== null) {
+          const index = this._inFlightSaves.lastIndexOf(snapshot);
+          if (index !== -1) {
+            this._inFlightSaves.splice(index, 1);
+          }
+        }
+        throw error;
+      }
     }, getDebounceDelay(config.debounce));
 
     this.onSelectSection = this.onSelectSection.bind(this);
@@ -168,6 +192,7 @@ class App extends React.Component {
       this._unsubscribePreferencesUpdated = api.onPreferencesUpdated(
         this.onPreferencesUpdated
       );
+      this._isSubscribedToPreferencesUpdated = true;
     }
 
     if (
@@ -214,6 +239,7 @@ class App extends React.Component {
 
   componentWillUnmount() {
     this._isUnmounted = true;
+    this._isSubscribedToPreferencesUpdated = false;
 
     if (typeof this._unsubscribeSelectSection === 'function') {
       this._unsubscribeSelectSection();
@@ -317,28 +343,43 @@ class App extends React.Component {
     }));
   }
 
-  onFieldChange(key, value) {
+  onFieldChange(key, value, sectionId) {
     const generation = this._externalUpdateGeneration;
     let nextPreferencesToSave = null;
 
     this.setState(
       (prevState) => {
-        const activeSection = prevState.activeSection;
-        if (!activeSection) {
+        nextPreferencesToSave = null;
+
+        const targetSection = sectionId ?? prevState.activeSection;
+        if (
+          !targetSection ||
+          !prevState.sections.some((section) => section.id === targetSection)
+        ) {
           return null;
         }
 
+        const currentSectionPrefs = Object.prototype.hasOwnProperty.call(
+          prevState.preferences,
+          targetSection
+        )
+          ? prevState.preferences[targetSection]
+          : undefined;
+        const safeCurrentSectionPrefs = _.isPlainObject(currentSectionPrefs)
+          ? currentSectionPrefs
+          : {};
+
         const nextPreferences = {
           ...prevState.preferences,
-          [activeSection]: {
-            ...(prevState.preferences[activeSection] || {}),
+          [targetSection]: {
+            ...safeCurrentSectionPrefs,
             [key]: value,
           },
         };
         const nextHiddenMap = getHiddenMap(nextPreferences);
         const nextActiveSection = resolveActiveSection(
           prevState.sections,
-          activeSection,
+          prevState.activeSection,
           nextPreferences,
           nextHiddenMap
         );

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, fireEvent } from '@testing-library/react';
 import Main from '../../src/app/components/main/index.jsx';
 
 const sections = [
@@ -111,5 +111,42 @@ describe('Main', () => {
     } finally {
       errorSpy.mockRestore();
     }
+  });
+
+  it('forwards the rendered section id as the third argument to onFieldChange', () => {
+    const onFieldChange = vi.fn();
+    const { rerender } = render(
+      <Main
+        sections={sections}
+        activeSection="about"
+        preferences={{ about: { name: 'Ada' }, other: { phone: '555-1234' } }}
+        onFieldChange={onFieldChange}
+      />
+    );
+
+    fireEvent.change(screen.getByLabelText('Name'), {
+      target: { value: 'Grace' },
+    });
+    expect(onFieldChange).toHaveBeenCalledTimes(1);
+    expect(onFieldChange).toHaveBeenCalledWith('name', 'Grace', 'about');
+
+    rerender(
+      <Main
+        sections={sections}
+        activeSection="other"
+        preferences={{ about: { name: 'Grace' }, other: { phone: '555-1234' } }}
+        onFieldChange={onFieldChange}
+      />
+    );
+
+    fireEvent.change(screen.getByLabelText('Phone'), {
+      target: { value: '555-9999' },
+    });
+    expect(onFieldChange).toHaveBeenCalledTimes(2);
+    expect(onFieldChange).toHaveBeenLastCalledWith(
+      'phone',
+      '555-9999',
+      'other'
+    );
   });
 });

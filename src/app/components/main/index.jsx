@@ -25,7 +25,14 @@ class Main extends React.Component {
       return <div className="main" role="tabpanel" ref={this.mainRef} />;
     }
 
-    const sectionPreferences = preferences?.[section.id] || {};
+    const sectionPreferences =
+      preferences &&
+      Object.prototype.hasOwnProperty.call(preferences, section.id) &&
+      _.isPlainObject(preferences[section.id])
+        ? preferences[section.id]
+        : {};
+    const handleFieldChange = (key, value) =>
+      onFieldChange?.(key, value, section.id);
     const groups = (this.form?.groups || []).map((group, idx) => (
       <HideableComponent
         key={`${section.id}-${idx}`}
@@ -39,7 +46,7 @@ class Main extends React.Component {
           preferences={sectionPreferences}
           allPreferences={preferences}
           hiddenMap={this.props.hiddenMap}
-          onFieldChange={onFieldChange}
+          onFieldChange={handleFieldChange}
         />
       </HideableComponent>
     ));
