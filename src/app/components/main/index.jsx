@@ -14,14 +14,19 @@ class Main extends React.Component {
 
   componentDidUpdate(prevProps) {
     if (prevProps.activeSection !== this.props.activeSection) {
-      this.mainRef.current.scrollTo({ top: 0 });
+      this.mainRef.current?.scrollTo?.({ top: 0 });
     }
   }
 
   render() {
     const { preferences, section, onFieldChange } = this;
 
-    const groups = this.form.groups.map((group, idx) => (
+    if (!section) {
+      return <div className="main" role="tabpanel" ref={this.mainRef} />;
+    }
+
+    const sectionPreferences = preferences?.[section.id] || {};
+    const groups = (this.form?.groups || []).map((group, idx) => (
       <HideableComponent
         key={`${section.id}-${idx}`}
         field={group}
@@ -31,10 +36,10 @@ class Main extends React.Component {
         <Group
           groupId={section.id}
           group={group}
-          preferences={preferences[section.id]}
+          preferences={sectionPreferences}
           allPreferences={preferences}
           hiddenMap={this.props.hiddenMap}
-          onFieldChange={onFieldChange.bind(this)}
+          onFieldChange={onFieldChange}
         />
       </HideableComponent>
     ));
@@ -51,7 +56,7 @@ class Main extends React.Component {
   }
 
   get form() {
-    return this.section.form;
+    return this.section?.form;
   }
 
   get preferences() {
@@ -63,6 +68,10 @@ class Main extends React.Component {
   }
 
   get section() {
+    if (!this.activeSection) {
+      return undefined;
+    }
+
     return _.find(this.sections, {
       id: this.activeSection,
     });

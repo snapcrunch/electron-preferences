@@ -80,4 +80,36 @@ describe('Main', () => {
     expect(screen.getByDisplayValue('555-1234')).toBeInTheDocument();
     expect(Element.prototype.scrollTo).toHaveBeenCalledWith({ top: 0 });
   });
+
+  it('renders an empty tabpanel safely when activeSection is null or does not match any section', () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    try {
+      const { rerender } = render(
+        <Main
+          sections={sections}
+          activeSection={null}
+          preferences={{}}
+          onFieldChange={vi.fn()}
+        />
+      );
+
+      expect(screen.getByRole('tabpanel')).toBeEmptyDOMElement();
+
+      rerender(
+        <Main
+          sections={[]}
+          activeSection="missing-section"
+          preferences={{}}
+          onFieldChange={vi.fn()}
+        />
+      );
+
+      expect(screen.getByRole('tabpanel')).toBeEmptyDOMElement();
+      expect(Element.prototype.scrollTo).toHaveBeenCalledWith({ top: 0 });
+      expect(errorSpy).not.toHaveBeenCalled();
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
 });
