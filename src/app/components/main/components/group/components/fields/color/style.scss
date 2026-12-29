@@ -19,9 +19,9 @@
   }
 
   .color-popover {
-    position: absolute;
-    top: 0;
-    left: 50px;
+    // Positioned by ColorField relative to the viewport (top/left are set
+    // inline) so it is not clipped by the scrollable section.
+    position: fixed;
     z-index: 2;
     width: 225px;
     padding: 10px;

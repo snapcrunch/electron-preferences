@@ -287,9 +287,12 @@ class ColorField extends React.Component {
   constructor(props) {
     super(props);
     this.wrapperRef = React.createRef();
+    this.swatchRef = React.createRef();
+    this.popoverRef = React.createRef();
     this.state = {
       displayColorPicker: false,
       editingChannel: null,
+      popoverStyle: null,
     };
     this.handleClick = this.handleClick.bind(this);
     this.handleClose = this.handleClose.bind(this);
@@ -300,6 +303,8 @@ class ColorField extends React.Component {
     this.handleDefaultRgbaChange = this.handleDefaultRgbaChange.bind(this);
     this.handleDefaultHexChange = this.handleDefaultHexChange.bind(this);
     this.handleChannelBlur = this.handleChannelBlur.bind(this);
+    this.positionPopover = this.positionPopover.bind(this);
+    this.handleViewportChange = this.handleViewportChange.bind(this);
   }
 
   render() {
@@ -310,11 +315,21 @@ class ColorField extends React.Component {
       >
         <div className="field-label">{this.label}</div>
         <div className="color-container">
-          <div className="color-swatch" onClick={this.handleClick}>
+          <div
+            className="color-swatch"
+            ref={this.swatchRef}
+            onClick={this.handleClick}
+          >
             <div className="color" style={this.style} />
           </div>
           {this.state.displayColorPicker ? (
-            <div className="color-popover">{this.renderPicker()}</div>
+            <div
+              className="color-popover"
+              ref={this.popoverRef}
+              style={this.state.popoverStyle || undefined}
+            >
+              {this.renderPicker()}
+            </div>
           ) : null}
         </div>
         {this.help && <span className="help">{this.help}</span>}
@@ -479,8 +494,88 @@ class ColorField extends React.Component {
     document.addEventListener('click', this.handleClickOutside, true);
   }
 
+  componentDidUpdate(prevProps, prevState) {
+    if (this.state.displayColorPicker === prevState.displayColorPicker) {
+      return;
+    }
+
+    if (this.state.displayColorPicker) {
+      this.positionPopover();
+      window.addEventListener('resize', this.handleViewportChange);
+      document.addEventListener('scroll', this.handleViewportChange, true);
+    } else {
+      window.removeEventListener('resize', this.handleViewportChange);
+      document.removeEventListener('scroll', this.handleViewportChange, true);
+    }
+  }
+
   componentWillUnmount() {
     document.removeEventListener('click', this.handleClickOutside, true);
+    window.removeEventListener('resize', this.handleViewportChange);
+    document.removeEventListener('scroll', this.handleViewportChange, true);
+  }
+
+  handleViewportChange() {
+    if (this.state.displayColorPicker) {
+      this.positionPopover();
+    }
+  }
+
+  // Keep the popover inside the visible area: open it beside the swatch when
+  // there is room, otherwise flip it to the other side, and clamp it to the
+  // viewport so it cannot end up outside a scrollable section.
+  positionPopover() {
+    const popover = this.popoverRef.current;
+    const wrapper = this.wrapperRef.current;
+    if (!popover || !wrapper) {
+      return;
+    }
+
+    const anchorRect = (
+      this.swatchRef.current || wrapper
+    ).getBoundingClientRect();
+    const popoverRect = popover.getBoundingClientRect();
+    const width = popoverRect.width || popover.offsetWidth || 245;
+    const height = popoverRect.height || popover.offsetHeight || 260;
+    const viewportWidth =
+      window.innerWidth || document.documentElement?.clientWidth || 0;
+    const viewportHeight =
+      window.innerHeight || document.documentElement?.clientHeight || 0;
+    const gap = 4;
+    const margin = 8;
+
+    let left = anchorRect.right + gap;
+    if (viewportWidth > 0 && left + width > viewportWidth - margin) {
+      left = anchorRect.left - width - gap;
+    }
+    if (viewportWidth > 0) {
+      left = clamp(
+        left,
+        margin,
+        Math.max(margin, viewportWidth - width - margin)
+      );
+    }
+
+    let top = anchorRect.top;
+    if (viewportHeight > 0 && top + height > viewportHeight - margin) {
+      top = anchorRect.bottom - height;
+    }
+    if (viewportHeight > 0) {
+      top = clamp(
+        top,
+        margin,
+        Math.max(margin, viewportHeight - height - margin)
+      );
+    }
+
+    const next = {
+      top: `${Math.round(top)}px`,
+      left: `${Math.round(left)}px`,
+    };
+    const previous = this.state.popoverStyle;
+    if (!previous || previous.top !== next.top || previous.left !== next.left) {
+      this.setState({ popoverStyle: next });
+    }
   }
 
   handleClickOutside(event) {
